@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi-VN" class="font-sans">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' data: blob: http://localhost:* http://127.0.0.1:* http://[::1]:* ws://localhost:* ws://127.0.0.1:* ws://[::1]:* https://api.openai.com https://openai.com https://*.openai.com https://chatgpt.com https://*.chatgpt.com https://oaistatic.com https://*.oaistatic.com https://oaiusercontent.com https://*.oaiusercontent.com; img-src 'self' data: blob: http://localhost:* http://127.0.0.1:* http://[::1]:* https://openai.com https://*.openai.com https://chatgpt.com https://*.chatgpt.com https://oaistatic.com https://*.oaistatic.com https://oaiusercontent.com https://*.oaiusercontent.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* http://[::1]:* https://openai.com https://*.openai.com https://chatgpt.com https://*.chatgpt.com https://oaiusercontent.com https://*.oaiusercontent.com; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'" />
+        <meta name="description" content="An infinite canvas creation tool" />
+        <link rel="icon" href="/logo.svg" />
+        <title>Infinite Canvas</title>
+        <script>
+            try {
+                var s = JSON.parse(localStorage.getItem("infinite-canvas:theme_store") || "{}");
+                var t = s.state && s.state.theme === "light" ? "light" : "dark";
+                document.documentElement.classList.toggle("dark", t === "dark");
+                document.documentElement.style.colorScheme = t;
+            } catch (e) {}
+        </script>
+    </head>
+    <body class="bg-background text-foreground antialiased">
+        <div id="root"></div>
+        <script src="/config.js"></script>
+        <script type="module" src="/src/main.tsx"></script>
+    </body>
+</html>

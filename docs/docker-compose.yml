@@ -1,0 +1,9 @@
+services:
+  docs:
+    image: infinite-canvas-docs:local
+    build:
+      context: ..
+      dockerfile: docs/Dockerfile
+    ports:
+      - "127.0.0.1:3001:3333"
+    restart: unless-stopped

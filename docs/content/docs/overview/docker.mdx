@@ -1,0 +1,36 @@
+---
+title: Docker Deployment
+description: Deploy Infinite Canvas with Docker Compose
+---
+
+# Docker Deployment
+
+## Build and run locally
+
+```bash
+git clone git@github.com:emsinhkay/infinite-canvas.git
+cd infinite-canvas
+docker compose up -d
+```
+
+Open `http://localhost:3333`.
+
+The default Compose file builds from the checked-out source and publishes the app only on `127.0.0.1:3333`.
+
+## Documentation image
+
+The documentation in `docs/` is a separate Next.js standalone application with server capabilities.
+
+```bash
+cd docs
+docker compose up -d
+```
+
+To build it from the current source:
+
+```bash
+cd docs
+docker compose -f docker-compose.local.yml up -d --build
+```
+
+The main application container serves static Vite assets through nginx. Canvases, My Assets, generation history, and API keys remain in the browser by default. Analytics and remote prompt repositories are disabled in the local-only edition, and the published host port is bound to loopback only.

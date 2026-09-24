@@ -1,0 +1,12 @@
+---
+title: Prompt Sources
+description: Local-only prompt source rules
+---
+
+# Prompt Sources
+
+Remote prompt repositories are disabled in the local-only edition. The application does not ship with an enabled remote prompt registry and does not automatically contact third-party prompt services.
+
+Prompt JSON sources must be served from `localhost`, `127.0.0.1`, or `::1`. Non-loopback URLs are rejected by the application before a request is sent.
+
+You can add local JSON sources in Settings and refresh them manually. The scheduler is disabled by default in the local-only edition.
