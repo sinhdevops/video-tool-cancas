@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [Fixed] Closed the local-model busy indicator JSX expression that prevented Vite from scanning application dependencies.
+
 + [Added] Added an automated story-to-canvas workflow with validated character identities and scene casts, sequential reference-based image generation, persistent progress, and targeted regeneration.
 
 + [Added] Added a local ComfyUI image pipeline with verified SDXL-Lightning downloads, local-model settings, and per-model image generation alongside GPT/API providers.

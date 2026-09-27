@@ -78,7 +78,17 @@ export function ConfigLocalModels() {
             {error && <Alert type="error" showIcon title={error} />}
             {status && <>
                 {!status.data.length && <Alert type="info" title={t("localModels.noModels")} />}
-                <div className="flex flex-wrap items-center gap-2"><Tag color={status.comfyReady ? "green" : "orange"}>{t(status.comfyReady ? "localModels.online" : "localModels.comfyOffline")}</Tag>{status.busy && <Tag>{t("localModels.busy")}</Tag>{status.devices.map((device) => <Typography.Text key={device.name} type="secondary">{device.name} · {(device.vram_free / 1024 ** 3).toFixed(1)} / {(device.vram_total / 1024 ** 3).toFixed(1)} GiB {t("localModels.free")}</Typography.Text>)}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Tag color={status.comfyReady ? "green" : "orange"}>
+                        {t(status.comfyReady ? "localModels.online" : "localModels.comfyOffline")}
+                    </Tag>
+                    {status.busy && <Tag>{t("localModels.busy")}</Tag>}
+                    {status.devices.map((device) => (
+                        <Typography.Text key={device.name} type="secondary">
+                            {device.name} · {(device.vram_free / 1024 ** 3).toFixed(1)} / {(device.vram_total / 1024 ** 3).toFixed(1)} GiB {t("localModels.free")}
+                        </Typography.Text>
+                    ))}
+                </div>
                 <div className="space-y-2">{status.data.map((model) => <div key={model.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
                     <Checkbox disabled={!model.installed} checked={selected.includes(model.id)} onChange={(event) => setSelected((items) => event.target.checked ? [...items, model.id] : items.filter((id) => id !== model.id))}>{model.name}</Checkbox>
                     <Tag color={model.installed ? "green" : "default"}>{t(model.installed ? "localModels.installed" : "localModels.notInstalled")}</Tag>
