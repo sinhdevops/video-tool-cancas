@@ -55,6 +55,7 @@ export default {
         }
     },
     localModels: {
+        unavailableSelection: "Model đã lưu {{model}} không có trong danh sách model ảnh của provider. Chọn model khả dụng hoặc kiểm tra Providers.",
         opaque: "Dùng nền không trong suốt",
         "title": "Model local",
         "description": "Tạo ảnh bằng GPU trên máy. Thêm model đã cài, rồi chọn Local cạnh ô nhập prompt.",

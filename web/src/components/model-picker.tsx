@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { isLocalImageModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { isLocalImageModel, modelOptionLabel, modelOptionName, normalizeModelOptionValue, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 type ModelPickerProps = {
     additionalModels?: string[];
@@ -26,7 +26,7 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
     const pickerId = useId();
     const [open, setOpen] = useState(false);
     const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value]);
-    const current = value || "";
+    const current = normalizeModelOptionValue(value, config.channels);
     const pickerPlaceholder = placeholder || t("settingsPanels.model.select");
     const local = isLocalImageModel(config, current);
     const source = local ? "local" : "provider";
@@ -43,6 +43,11 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
         const sourceOptions = options.filter((model) => isLocalImageModel(config, model) === (source === "local"));
         const multi = source === "local" && Boolean(onAdditionalModelsChange);
         const selected = [current, ...additionalModels].filter((model) => sourceOptions.includes(model));
+        const missingSelection = Boolean(current && current !== "__local_unconfigured__" && !sourceOptions.includes(current));
+        const openSettings = () => {
+            if (onMissingConfig) onMissingConfig();
+            else useConfigStore.getState().openConfigDialog(false, "channels");
+        };
         return <div className={cn("flex min-w-0 flex-wrap items-center gap-2", fullWidth && "w-full")} onPointerDown={(event) => event.stopPropagation()}>
             <Segmented size="small" aria-label={t("localModels.source")} value={source} options={[{ label: t("localModels.provider"), value: "provider" }, { label: t("localModels.local"), value: "local" }]} onChange={(next) => {
                 const nextSource = next as "local" | "provider";
@@ -59,6 +64,10 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
                 onAdditionalModelsChange?.(models.slice(1));
             }} />
             {source === "local" && !sourceOptions.length && <Button size="small" onClick={() => useConfigStore.getState().openConfigDialog(false, "local-models")}>{t("localModels.add")}</Button>}
+            {source === "provider" && (!sourceOptions.length || missingSelection) && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span>{!sourceOptions.length ? emptyModelLabel(config, capability) : t("localModels.unavailableSelection", { model: modelOptionLabel(config, current) })}</span>
+                <Button size="small" type="text" onClick={openSettings}>{t("story.manageModels")}</Button>
+            </div>}
             {source === "local" && <span className="text-xs text-muted-foreground">{config.localImageSize || "768x768"} · {t("localModels.sequential")}</span>}
             {multi && <span className="w-full text-xs text-muted-foreground">{t("localModels.multiHint")}</span>}
         </div>;

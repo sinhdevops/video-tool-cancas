@@ -55,6 +55,7 @@ export default {
         }
     },
     localModels: {
+        unavailableSelection: "Saved model {{model}} is not in this provider image list. Select an available model or check Providers.",
         opaque: "Use an opaque background",
         "title": "Local models",
         "description": "Generate on your own GPU. Add installed models, then choose Local next to the image prompt.",

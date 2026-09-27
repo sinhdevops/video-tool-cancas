@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Button, Input, Modal, Progress, Select, Tag } from "antd";
 import { useTranslation } from "react-i18next";
-import { modelOptionLabel, selectableModelsByCapability, isLocalImageModel, useConfigStore } from "@/stores/use-config-store";
+import { modelOptionLabel, normalizeModelOptionValue, selectableModelsByCapability, isLocalImageModel, useConfigStore } from "@/stores/use-config-store";
 import type { useStoryWorkflow } from "@/pages/canvas/hooks/use-story-workflow";
 
 export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean; onClose: () => void; controller: ReturnType<typeof useStoryWorkflow> }) {
@@ -17,8 +17,8 @@ export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean
     const choices = (capability: "text" | "image") => selectableModelsByCapability(config, capability).filter((model) => !isLocalImageModel(config, model)).map((model) => ({ value: model, label: modelOptionLabel(config, model) }));
     const textOptions = choices("text");
     const imageOptions = choices("image");
-    const textCandidate = selectedTextModel ?? config.textModel;
-    const imageCandidate = selectedImageModel ?? (config.imageModel || config.model);
+    const textCandidate = normalizeModelOptionValue(selectedTextModel ?? config.textModel, config.channels);
+    const imageCandidate = normalizeModelOptionValue(selectedImageModel ?? (config.imageModel || config.model), config.channels);
     const textModel = textOptions.some((option) => option.value === textCandidate) ? textCandidate : "";
     const imageModel = imageOptions.some((option) => option.value === imageCandidate) ? imageCandidate : "";
     return <>

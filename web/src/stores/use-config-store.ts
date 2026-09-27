@@ -257,7 +257,7 @@ export const useConfigStore = create<ConfigStore>()(
                 const persistedConfig = (persistedState.config || {}) as Partial<AiConfig>;
                 const persistedWebdav = (persistedState.webdav || {}) as Partial<WebdavSyncConfig>;
                 const config = { ...defaultConfig, ...persistedConfig };
-                if (!Array.isArray(persistedConfig.channels)) config.channels = [];
+                if (persistedState.config && !Array.isArray(persistedConfig.channels)) config.channels = [];
                 const channels = normalizeChannels(config).map((channel) =>
                     channel.id === "default" && normalizedBaseUrlKey(channel.baseUrl) === normalizedBaseUrlKey(OPENAI_BASE_URL) && !channel.apiKey.trim()
                         ? { ...channel, baseUrl: LOCAL_CHATGPT2API_BASE_URL, apiKey: LOCAL_CHATGPT2API_KEY }

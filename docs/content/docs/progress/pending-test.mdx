@@ -7,6 +7,8 @@ description: Implemented changes that still need manual verification
 
 The current release needs manual verification in these areas:
 
+- Shared image model picker: verify saved raw model names resolve to their configured provider options, and removed/wrong-capability selections show actionable guidance without silently switching providers. Check the provider-settings shortcut when the GPT/API image list is empty, the story selectors, and local model selection. A browser origin with no persisted config should retain the default provider and its configured credentials; existing saved providers must remain unchanged. Browser storage is separate for localhost and 127.0.0.1. No syntax checks, tests, or builds were run for this fix.
+
 - Story model selectors: change provider models/defaults while the story dialog is mounted, then reopen it and verify current Text/Image options and labels appear. Missing or removed selections must show a placeholder and disable starting, not a stale encoded model ID. Verify the provider-management shortcut, missing-model guidance, and rejection of wrong-capability models before API requests. No syntax checks, tests, or builds were run for this fix.
 
 - Local-model settings startup fix: restart `npm run dev` and confirm Vite no longer reports the JSX dependency-scan error in `config-local-models.tsx`. Verify the connection status, optional busy indicator, and GPU memory labels render in Settings → Local models. The missing JSX brace was corrected; syntax checks, tests, and builds were not run, per AGENTS.md.

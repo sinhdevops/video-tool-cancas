@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [Fixed] Image model pickers now normalize saved model names and explain unavailable selections with a provider-settings shortcut; first-time configuration retains the configured default provider.
+
 + [Fixed] Story model selectors now follow saved provider configuration, hide unavailable selections, and enforce text/image capabilities before execution.
 
 + [Fixed] Closed the local-model busy indicator JSX expression that prevented Vite from scanning application dependencies.
