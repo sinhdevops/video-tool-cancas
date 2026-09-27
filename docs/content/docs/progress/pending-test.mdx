@@ -7,6 +7,8 @@ description: Implemented changes that still need manual verification
 
 The current release needs manual verification in these areas:
 
+- Story model selectors: change provider models/defaults while the story dialog is mounted, then reopen it and verify current Text/Image options and labels appear. Missing or removed selections must show a placeholder and disable starting, not a stale encoded model ID. Verify the provider-management shortcut, missing-model guidance, and rejection of wrong-capability models before API requests. No syntax checks, tests, or builds were run for this fix.
+
 - Local-model settings startup fix: restart `npm run dev` and confirm Vite no longer reports the JSX dependency-scan error in `config-local-models.tsx`. Verify the connection status, optional busy indicator, and GPU memory labels render in Settings → Local models. The missing JSX brace was corrected; syntax checks, tests, and builds were not run, per AGENTS.md.
 
 - Story automation: open a canvas project and choose **Create from story**, paste a complete story or dialogue, select the configured text and image providers, and start. Verify character identity/alias extraction, chronological scene coverage, exact source excerpts, consistent appearance descriptions, and the generated source → character prompts/images → scene prompts/images graph. Each scene must receive only its listed cast's original images, in the same order as the reference labels; scenes without characters use image generation. The image endpoint must support both generation and multi-reference editing. Local models are excluded from this workflow.

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Button, Input, Modal, Progress, Select, Tag } from "antd";
 import { useTranslation } from "react-i18next";
-import { modelOptionLabel, selectableModelsByCapability, isLocalImageModel } from "@/stores/use-config-store";
+import { modelOptionLabel, selectableModelsByCapability, isLocalImageModel, useConfigStore } from "@/stores/use-config-store";
 import type { useStoryWorkflow } from "@/pages/canvas/hooks/use-story-workflow";
 
 export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean; onClose: () => void; controller: ReturnType<typeof useStoryWorkflow> }) {
@@ -9,12 +9,18 @@ export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean
     const { workflow, busy, error, config } = controller;
     const [source, setSource] = useState("");
     const [style, setStyle] = useState("");
-    const [textModel, setTextModel] = useState(config.textModel);
-    const [imageModel, setImageModel] = useState(config.imageModel || config.model);
+    const [selectedTextModel, setTextModel] = useState<string | null>(null);
+    const [selectedImageModel, setImageModel] = useState<string | null>(null);
     const [editing, setEditing] = useState<{ id: string; prompt: string; description?: string; characterIds?: string[] } | null>(null);
     const [editingPlan, setEditingPlan] = useState<string | null>(null);
     const complete = workflow?.tasks.filter((task) => task.status === "succeeded").length || 0;
     const choices = (capability: "text" | "image") => selectableModelsByCapability(config, capability).filter((model) => !isLocalImageModel(config, model)).map((model) => ({ value: model, label: modelOptionLabel(config, model) }));
+    const textOptions = choices("text");
+    const imageOptions = choices("image");
+    const textCandidate = selectedTextModel ?? config.textModel;
+    const imageCandidate = selectedImageModel ?? (config.imageModel || config.model);
+    const textModel = textOptions.some((option) => option.value === textCandidate) ? textCandidate : "";
+    const imageModel = imageOptions.some((option) => option.value === imageCandidate) ? imageCandidate : "";
     return <>
         <Modal title={t("story.title")} open={open} onCancel={onClose} footer={null} width={920}>
             <div className="space-y-5" data-canvas-no-zoom>
@@ -24,9 +30,11 @@ export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean
                     <label className="block space-y-2"><span>{t("story.source")}</span><Input.TextArea value={source} onChange={(event) => setSource(event.target.value)} rows={9} placeholder={t("story.sourceHint")} disabled={busy} /></label>
                     <label className="block space-y-2"><span>{t("story.style")}</span><Input value={style} onChange={(event) => setStyle(event.target.value)} placeholder={t("story.styleHint")} disabled={busy} /></label>
                     <div className="grid gap-4 sm:grid-cols-2">
-                        <label className="space-y-2"><span className="block">{t("story.textModel")}</span><Select className="w-full" aria-label={t("story.textModel")} value={textModel} options={choices("text")} onChange={setTextModel} disabled={busy} /></label>
-                        <label className="space-y-2"><span className="block">{t("story.imageModel")}</span><Select className="w-full" aria-label={t("story.imageModel")} value={imageModel} options={choices("image")} onChange={setImageModel} disabled={busy} /></label>
+                        <label className="space-y-2"><span className="block">{t("story.textModel")}</span><Select className="w-full" aria-label={t("story.textModel")} placeholder={t("story.selectTextModel")} showSearch optionFilterProp="label" value={textModel || undefined} options={textOptions} onChange={setTextModel} disabled={busy} /></label>
+                        <label className="space-y-2"><span className="block">{t("story.imageModel")}</span><Select className="w-full" aria-label={t("story.imageModel")} placeholder={t("story.selectImageModel")} showSearch optionFilterProp="label" value={imageModel || undefined} options={imageOptions} onChange={setImageModel} disabled={busy} /></label>
                     </div>
+                    {(!textOptions.length || !imageOptions.length) && <Alert type="warning" showIcon title={t("story.missingModels")} />}
+                    <Button type="text" disabled={busy} onClick={() => useConfigStore.getState().openConfigDialog(false, "channels")}>{t("story.manageModels")}</Button>
                     <p className="text-xs text-muted-foreground">{t("story.defaults", { size: config.size })}</p>
                     <Button type="primary" loading={busy} disabled={!source.trim() || !textModel || !imageModel} onClick={() => void controller.start(source, style, textModel, imageModel)}>{t("story.start")}</Button>
                 </> : <>

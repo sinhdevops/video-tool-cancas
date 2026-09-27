@@ -1,5 +1,9 @@
 export default {
     story: {
+        selectTextModel: "Chọn model văn bản đã cấu hình",
+        selectImageModel: "Chọn model ảnh đã cấu hình",
+        missingModels: "Providers chưa có đủ model Text và Image. Hãy thêm hoặc tải danh sách model tại đó, chọn đúng loại và lưu provider. Hộp thoại này đọc danh sách đã lưu.",
+        manageModels: "Quản lý model trong Providers",
         graphHint: "Sửa prompt và danh sách nhân vật tại đây. Node và dây đầu vào được dựng theo kế hoạch này; nối dây thủ công không đổi nhân vật của cảnh. Tạo project canvas khác để làm câu chuyện mới.",
         restoreGraph: "Khôi phục node và dây nhân vật (không tạo ảnh)",
         profile: "Ngoại hình nhân vật",

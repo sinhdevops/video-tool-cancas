@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [Fixed] Story model selectors now follow saved provider configuration, hide unavailable selections, and enforce text/image capabilities before execution.
+
 + [Fixed] Closed the local-model busy indicator JSX expression that prevented Vite from scanning application dependencies.
 
 + [Added] Added an automated story-to-canvas workflow with validated character identities and scene casts, sequential reference-based image generation, persistent progress, and targeted regeneration.

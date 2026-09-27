@@ -5,7 +5,7 @@ import { analyzeStory, parseStoryPlan } from "@/services/api/story-analysis";
 import { requestEdit, requestGeneration } from "@/services/api/image";
 import { getImageBlob, imageToDataUrl, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { flushCanvasStore, readSavedCanvasProject, useCanvasStore } from "@/stores/canvas/use-canvas-store";
-import { isLocalImageModel, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { isLocalImageModel, modelMatchesCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { projectStoryGraph, storyDependencies, storyPrompt } from "@/lib/canvas/story-workflow";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 import type { StoryWorkflow } from "@/types/story-workflow";
@@ -74,7 +74,7 @@ export function useStoryWorkflow({ projectId, nodesRef, connectionsRef, setNodes
                 if (saved?.storyWorkflow && JSON.stringify(saved.storyWorkflow) !== JSON.stringify(workflow)) throw new Error(i18n.t("story.stale"));
                 const settings = { ...config, ...current.settings, model: current.settings.imageModel, count: "1", additionalImageModels: [], systemPrompt: "" };
                 const ready = useConfigStore.getState().isAiConfigReady;
-                if (isLocalImageModel(settings, settings.imageModel) || !ready(settings, settings.imageModel) || (analyze && !ready(settings, settings.textModel))) throw new Error(i18n.t("story.configure"));
+                if (isLocalImageModel(settings, settings.imageModel) || !modelMatchesCapability(settings, settings.imageModel, "image") || !ready(settings, settings.imageModel) || (analyze && (!modelMatchesCapability(settings, settings.textModel, "text") || !ready(settings, settings.textModel)))) throw new Error(i18n.t("story.configure"));
                 try {
                     controller.signal.throwIfAborted();
                     current.error = undefined;

@@ -1,5 +1,9 @@
 export default {
     story: {
+        selectTextModel: "Select a configured text model",
+        selectImageModel: "Select a configured image model",
+        missingModels: "A Text or Image model is missing from Providers. Add or fetch the models there, set their capability, and save the provider. This dialog reads that saved list.",
+        manageModels: "Manage provider models",
         graphHint: "Edit workflow prompts and cast here. Nodes and incoming links are rebuilt from this plan; manual rewiring does not change the cast. Create another canvas project for a new story.",
         restoreGraph: "Restore nodes and cast links (no generation)",
         profile: "Character appearance",
