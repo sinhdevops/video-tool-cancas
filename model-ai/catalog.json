@@ -1,0 +1,24 @@
+{
+  "sdxl-lightning-4step": {
+    "name": "SDXL Lightning · 4 steps",
+    "repo": "ByteDance/SDXL-Lightning",
+    "filename": "sdxl_lightning_4step.safetensors",
+    "steps": 4,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "sgm_uniform",
+    "vramNote": "6 GB with offloading; 8 GB or more provides more headroom. Actual usage depends on resolution and workflow.",
+    "license": "https://huggingface.co/ByteDance/SDXL-Lightning"
+  },
+  "sdxl-lightning-8step": {
+    "name": "SDXL Lightning · 8 steps",
+    "repo": "ByteDance/SDXL-Lightning",
+    "filename": "sdxl_lightning_8step.safetensors",
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "sgm_uniform",
+    "vramNote": "Similar memory needs to the 4-step model; more computation. Load models sequentially.",
+    "license": "https://huggingface.co/ByteDance/SDXL-Lightning"
+  }
+}

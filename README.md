@@ -71,6 +71,10 @@ Canvas, assets, lịch sử tạo ảnh/video và API config được lưu phía
 - `CHANGELOG.md`: lịch sử thay đổi.
 - `VERSION`: phiên bản hiện tại.
 
+## Local image models
+
+Use the optional [local image pipeline](model-ai/README.md) to connect ComfyUI and SDXL-Lightning to the existing image workbench and canvas. Installation, model downloads, hardware guidance, and startup commands are documented there.
+
 ## Git
 
 Metadata và tài liệu của bản local này dùng namespace **emsinhkay**. Nếu muốn đẩy lên GitHub riêng:

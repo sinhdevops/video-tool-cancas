@@ -1,7 +1,8 @@
 import axios from "axios";
 
 import i18n from "@/i18n";
-import { buildApiUrl, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { buildApiUrl, isLocalImageModel, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { assertLoopbackUrl } from "@/lib/network-policy";
 import { normalizePluginImages, runModelPlugin } from "./model-plugin";
 import { nanoid } from "nanoid";
 import { dataUrlToFile } from "@/lib/image-utils";
@@ -724,6 +725,21 @@ function parseGeminiImagePayload(payload: GeminiPayload) {
 }
 
 export async function requestGeneration(config: AiConfig, prompt: string, options?: RequestOptions) {
+    if (isLocalImageModel(config, config.model || config.imageModel)) {
+        const local = resolveModelRequestConfig(config, config.model || config.imageModel);
+        assertLoopbackUrl(local.baseUrl, "Local model pipeline");
+        if (config.background === "transparent") throw new Error(i18n.t("localModels.noTransparent"));
+        const size = config.localImageSize || "768x768";
+        const dimensions = /^(\d+)x(\d+)$/.exec(size);
+        if (!dimensions || dimensions.slice(1).some((part) => Number(part) <= 0 || Number(part) % 8 !== 0)) throw new Error(i18n.t("localModels.invalidSize"));
+        try {
+            const response = await axios.post<ImageApiResponse>(buildApiUrl(local.baseUrl, "/images/generations"), { model: local.model, prompt: withSystemPrompt(local, prompt), n: Math.max(1, Number(config.count) || 1), size }, { headers: aiHeaders(local, "application/json"), signal: options?.signal, timeout: IMAGE_REQUEST_TIMEOUT_MS });
+            return parseImagePayload(response.data);
+        } catch (error) {
+            if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+            throw new Error(readAxiosError(error, i18n.t("localModels.generationFailed")));
+        }
+    }
     const requestConfig = resolveModelRequestConfig(config, config.model || config.imageModel);
     const n = Math.max(1, Math.min(15, Math.floor(Math.abs(Number(config.count)) || 1)));
     const script = resolveModelScript(config, config.model || config.imageModel);
@@ -784,6 +800,7 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
 }
 
 export async function requestEdit(config: AiConfig, prompt: string, references: ReferenceImage[], options?: RequestOptions) {
+    if (isLocalImageModel(config, config.model || config.imageModel)) throw new Error(i18n.t("localModels.textOnly"));
     const requestConfig = resolveModelRequestConfig(config, config.model || config.imageModel);
     const n = Math.max(1, Math.min(15, Math.floor(Math.abs(Number(config.count)) || 1)));
     const requestPrompt = buildImageReferencePromptText(prompt, references);

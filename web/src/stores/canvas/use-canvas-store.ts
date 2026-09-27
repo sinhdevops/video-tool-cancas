@@ -3,11 +3,13 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 
 import { nanoid } from "nanoid";
 import i18n from "@/i18n";
+import type { StoryWorkflow } from "@/types/story-workflow";
 import { localForageStorage } from "@/lib/localforage-storage";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
 export type CanvasProject = {
+    storyWorkflow?: StoryWorkflow;
     id: string;
     title: string;
     createdAt: string;
@@ -36,7 +38,7 @@ type CanvasStore = {
     renameProject: (id: string, title: string) => void;
     deleteProjects: (ids: string[]) => void;
     replaceProjects: (projects: CanvasProject[], deletedProjects?: CanvasDeletedProject[]) => void;
-    updateProject: (id: string, patch: Partial<Pick<CanvasProject, "nodes" | "connections" | "chatSessions" | "activeChatId" | "backgroundMode" | "showImageInfo" | "viewport">>) => void;
+    updateProject: (id: string, patch: Partial<Pick<CanvasProject, "storyWorkflow" | "nodes" | "connections" | "chatSessions" | "activeChatId" | "backgroundMode" | "showImageInfo" | "viewport">>) => void;
 };
 
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
@@ -44,6 +46,24 @@ const CANVAS_STORE_KEY = "infinite-canvas:canvas_store";
 type PersistedCanvasState = Pick<CanvasStore, "projects" | "deletedProjects">;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let queuedPersistState: PersistedCanvasState | null = null;
+let pendingWrite: { name: string; value: StorageValue<CanvasStore> } | null = null;
+let writeChain: Promise<unknown> = Promise.resolve();
+
+export async function readSavedCanvasProject(id: string) {
+    const value = await localForageStorage.getItem(CANVAS_STORE_KEY);
+    if (!value) return undefined;
+    return (JSON.parse(value) as StorageValue<CanvasStore>).state.projects.find((project) => project.id === id);
+}
+
+// Flush workflow checkpoints before issuing a paid request or advancing a dependency.
+export async function flushCanvasStore() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    const pending = pendingWrite;
+    pendingWrite = null;
+    if (pending) writeChain = writeChain.catch(() => {}).then(() => localForageStorage.setItem(pending.name, JSON.stringify(pending.value)));
+    await writeChain;
+}
 
 const canvasStorage: PersistStorage<CanvasStore> = {
     getItem: async (name) => {
@@ -57,10 +77,11 @@ const canvasStorage: PersistStorage<CanvasStore> = {
         const nextState = value.state as PersistedCanvasState;
         if (queuedPersistState && queuedPersistState.projects === nextState.projects && queuedPersistState.deletedProjects === nextState.deletedProjects) return;
         queuedPersistState = nextState;
+        pendingWrite = { name, value };
         if (saveTimer) clearTimeout(saveTimer);
         saveTimer = setTimeout(() => {
             saveTimer = null;
-            void localForageStorage.setItem(name, JSON.stringify(value));
+            void flushCanvasStore().catch(console.error);
         }, 400);
     },
     removeItem: (name) => localForageStorage.removeItem(name),
@@ -95,6 +116,7 @@ export const useCanvasStore = create<CanvasStore>()(
                 const now = new Date().toISOString();
                 const project: CanvasProject = {
                     id: nanoid(),
+                    storyWorkflow: source.storyWorkflow,
                     title: source.title || i18n.t("canvas.project.imported"),
                     createdAt: source.createdAt || now,
                     updatedAt: now,

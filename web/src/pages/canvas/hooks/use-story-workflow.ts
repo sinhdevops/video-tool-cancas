@@ -1,0 +1,218 @@
+import { useEffect, useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { nanoid } from "nanoid";
+import i18n from "@/i18n";
+import { analyzeStory, parseStoryPlan } from "@/services/api/story-analysis";
+import { requestEdit, requestGeneration } from "@/services/api/image";
+import { getImageBlob, imageToDataUrl, resolveImageUrl, uploadImage } from "@/services/image-storage";
+import { flushCanvasStore, readSavedCanvasProject, useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { isLocalImageModel, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { projectStoryGraph, storyDependencies, storyPrompt } from "@/lib/canvas/story-workflow";
+import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
+import type { StoryWorkflow } from "@/types/story-workflow";
+import type { ReferenceImage } from "@/types/image";
+
+type Options = {
+    projectId: string;
+    nodesRef: RefObject<CanvasNodeData[]>;
+    connectionsRef: RefObject<CanvasConnection[]>;
+    setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
+    setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
+};
+
+async function restoreTaskImages(workflow: StoryWorkflow) {
+    for (const task of workflow.tasks) {
+        if (task.status === "running") { task.status = "failed"; task.error = i18n.t("story.interrupted"); }
+        if (task.image?.storageKey && await getImageBlob(task.image.storageKey)) {
+            task.image.url = await resolveImageUrl(task.image.storageKey, task.image.url);
+        } else {
+            task.image = undefined;
+            if (task.status === "succeeded") { task.status = "failed"; task.error = i18n.t("story.missingImage"); }
+        }
+    }
+}
+
+export function useStoryWorkflow({ projectId, nodesRef, connectionsRef, setNodes, setConnections }: Options) {
+    const workflow = useCanvasStore((state) => state.projects.find((item) => item.id === projectId)?.storyWorkflow);
+    const config = useEffectiveConfig();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const session = useMemo(() => ({ active: true, controller: null as AbortController | null }), [projectId]);
+    useEffect(() => {
+        session.active = true;
+        setBusy(false);
+        setError("");
+        return () => { session.active = false; session.controller?.abort(); };
+    }, [session]);
+
+    async function save(next: StoryWorkflow) {
+        const project = useCanvasStore.getState().openProject(projectId);
+        if (!project) throw new Error(i18n.t("story.projectMissing"));
+        const graph = projectStoryGraph(next, session.active ? nodesRef.current : project.nodes, session.active ? connectionsRef.current : project.connections);
+        if (session.active) {
+            nodesRef.current = graph.nodes;
+            connectionsRef.current = graph.connections;
+            setNodes(graph.nodes);
+            setConnections(graph.connections);
+        }
+        useCanvasStore.getState().updateProject(projectId, { ...graph, storyWorkflow: structuredClone(next) });
+        await flushCanvasStore();
+    }
+
+    async function execute(initial: StoryWorkflow, analyze = false) {
+        if (session.controller) return;
+        setError("");
+        if (!navigator.locks) { setError(i18n.t("story.lockUnavailable")); return; }
+        const controller = new AbortController();
+        session.controller = controller;
+        setBusy(true);
+        const current = structuredClone(initial);
+        try {
+            if (current.plan) parseStoryPlan(JSON.stringify(current.plan), current.source, false);
+            await navigator.locks.request("infinite-canvas:story-workflow", { ifAvailable: true }, async (lock) => {
+                if (!lock) throw new Error(i18n.t("story.busyElsewhere"));
+                const saved = await readSavedCanvasProject(projectId);
+                if (saved?.storyWorkflow && JSON.stringify(saved.storyWorkflow) !== JSON.stringify(workflow)) throw new Error(i18n.t("story.stale"));
+                const settings = { ...config, ...current.settings, model: current.settings.imageModel, count: "1", additionalImageModels: [], systemPrompt: "" };
+                const ready = useConfigStore.getState().isAiConfigReady;
+                if (isLocalImageModel(settings, settings.imageModel) || !ready(settings, settings.imageModel) || (analyze && !ready(settings, settings.textModel))) throw new Error(i18n.t("story.configure"));
+                try {
+                    controller.signal.throwIfAborted();
+                    current.error = undefined;
+                    if (analyze) {
+                        current.status = "analyzing";
+                        await save(current);
+                        current.rawPlan = await analyzeStory(settings, current.source, current.style, controller.signal);
+                        controller.signal.throwIfAborted();
+                        current.plan = parseStoryPlan(current.rawPlan, current.source);
+                        current.tasks = [
+                            ...current.plan.characters.map((item) => ({ id: `${current.id}:character:${item.id}`, entityId: item.id, kind: "character" as const, status: "pending" as const })),
+                            ...current.plan.scenes.map((item) => ({ id: `${current.id}:scene:${item.id}`, entityId: item.id, kind: "scene" as const, status: "pending" as const })),
+                        ];
+                    }
+                    if (!current.plan) throw new Error(i18n.t("story.invalidPlan"));
+                    current.plan = parseStoryPlan(JSON.stringify(current.plan), current.source, false);
+                    const expected = [...current.plan.characters.map((item) => ({ kind: "character", id: item.id })), ...current.plan.scenes.map((item) => ({ kind: "scene", id: item.id }))];
+                    if (current.tasks.length !== expected.length || expected.some((item, index) => current.tasks[index].entityId !== item.id || current.tasks[index].kind !== item.kind || current.tasks[index].id !== `${current.id}:${item.kind}:${item.id}`)) throw new Error(i18n.t("story.invalidPlan"));
+                    // Reloaded in-flight requests are uncertain and require an explicit retry.
+                    await restoreTaskImages(current);
+                    current.status = "running";
+                    await save(current);
+                    for (const task of current.tasks) {
+                        controller.signal.throwIfAborted();
+                        if (task.status !== "pending" && task.status !== "blocked") continue;
+                        const dependencies = storyDependencies(current, task);
+                        if (dependencies.some((item) => item.status !== "succeeded" || !item.image)) {
+                            task.status = "blocked";
+                            await save(current);
+                            continue;
+                        }
+                        task.status = "running";
+                        task.error = undefined;
+                        await save(current);
+                        try {
+                            const references: ReferenceImage[] = [];
+                            for (const dependency of dependencies) {
+                                const image = dependency.image!;
+                                const character = current.plan.characters.find((item) => item.id === dependency.entityId)!;
+                                references.push({ id: dependency.id, name: character.name, type: image.mimeType, storageKey: image.storageKey, dataUrl: await imageToDataUrl(image, { signal: controller.signal }) });
+                            }
+                            controller.signal.throwIfAborted();
+                            const prompt = storyPrompt(current, task);
+                            const result = references.length ? await requestEdit(settings, prompt, references, { signal: controller.signal }) : await requestGeneration(settings, prompt, { signal: controller.signal });
+                            if (!result[0]) throw new Error(i18n.t("story.noImage"));
+                            const image = await uploadImage(result[0].dataUrl, { signal: controller.signal });
+                            if (!image.storageKey) throw new Error(i18n.t("story.missingImage"));
+                            task.image = image;
+                            task.status = "succeeded";
+                        } catch (cause) {
+                            task.status = "failed";
+                            task.error = controller.signal.aborted ? i18n.t("story.interrupted") : cause instanceof Error ? cause.message : String(cause);
+                        }
+                        // Persistence failures stop the run; never advance on an unsaved reference.
+                        await save(current);
+                    }
+                    controller.signal.throwIfAborted();
+                    current.status = current.tasks.every((task) => task.status === "succeeded") ? "completed" : "attention";
+                    await save(current);
+                } catch (cause) {
+                    const detail = controller.signal.aborted ? i18n.t("story.interrupted") : cause instanceof Error ? cause.message : String(cause);
+                    current.status = controller.signal.aborted ? "paused" : "attention";
+                    current.error = detail;
+                    current.tasks.forEach((task) => { if (task.status === "running") { task.status = "failed"; task.error = detail; } });
+                    try { await save(current); } catch { /* Keep the in-memory checkpoint and expose the persistence error. */ }
+                    throw cause;
+                }
+            });
+        } catch (cause) {
+            const detail = controller.signal.aborted ? i18n.t("story.interrupted") : cause instanceof Error ? cause.message : String(cause);
+            if (session.active) setError(detail);
+        } finally {
+            session.controller = null;
+            if (session.active) setBusy(false);
+        }
+    }
+
+    function start(source: string, style: string, textModel: string, imageModel: string) {
+        if (!source.trim() || workflow) return;
+        const x = nodesRef.current.reduce((right, node) => Math.max(right, node.position.x + node.width), -100) + 100;
+        return execute({ id: nanoid(), source: source.trim(), style: style.trim(), tasks: [], status: "analyzing", origin: { x, y: 0 }, settings: { textModel, imageModel, size: config.size, quality: config.quality, background: config.background, reasoningEffort: config.reasoningEffort } }, true);
+    }
+
+    function resume() {
+        if (workflow) return execute(workflow, !workflow.plan);
+    }
+
+    function retry(taskId: string, prompt: string, description?: string, characterIds?: string[]) {
+        if (!workflow?.plan || session.controller) return;
+        const next = structuredClone(workflow);
+        const task = next.tasks.find((item) => item.id === taskId)!;
+        const entity = task.kind === "character" ? next.plan!.characters.find((item) => item.id === task.entityId)! : next.plan!.scenes.find((item) => item.id === task.entityId)!;
+        entity.prompt = prompt.trim() || entity.prompt;
+        if ("description" in entity && description?.trim()) entity.description = description.trim();
+        if ("characterIds" in entity && characterIds) entity.characterIds = characterIds;
+        task.status = "pending";
+        task.error = undefined;
+        // Regenerating a character invalidates every dependent scene, including successful ones.
+        next.tasks.filter((item) => storyDependencies(next, item).some((dependency) => dependency.id === task.id)).forEach((item) => { item.status = "pending"; item.error = undefined; });
+        return execute(next);
+    }
+
+    function acceptPlan(raw: string) {
+        if (!workflow || workflow.plan || session.controller) return;
+        try {
+            const plan = parseStoryPlan(raw, workflow.source);
+            return execute({ ...workflow, plan, rawPlan: raw, tasks: [
+                ...plan.characters.map((item) => ({ id: `${workflow.id}:character:${item.id}`, entityId: item.id, kind: "character" as const, status: "pending" as const })),
+                ...plan.scenes.map((item) => ({ id: `${workflow.id}:scene:${item.id}`, entityId: item.id, kind: "scene" as const, status: "pending" as const })),
+            ] });
+        } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    }
+
+    async function restoreGraph() {
+        if (!workflow?.plan || session.controller) return;
+        const controller = new AbortController();
+        session.controller = controller;
+        setBusy(true);
+        setError("");
+        try {
+            if (!navigator.locks) throw new Error(i18n.t("story.lockUnavailable"));
+            await navigator.locks.request("infinite-canvas:story-workflow", { ifAvailable: true }, async (lock) => {
+                if (!lock) throw new Error(i18n.t("story.busyElsewhere"));
+                const saved = await readSavedCanvasProject(projectId);
+                if (saved?.storyWorkflow && JSON.stringify(saved.storyWorkflow) !== JSON.stringify(workflow)) throw new Error(i18n.t("story.stale"));
+                const next = structuredClone(workflow);
+                await restoreTaskImages(next);
+                next.status = next.tasks.every((task) => task.status === "succeeded") ? "completed" : next.tasks.some((task) => task.status === "failed") ? "attention" : "paused";
+                controller.signal.throwIfAborted();
+                await save(next);
+            });
+        } catch (cause) {
+            if (session.active) setError(cause instanceof Error ? cause.message : String(cause));
+        } finally {
+            session.controller = null;
+            if (session.active) setBusy(false);
+        }
+    }
+
+    return { workflow, busy, error, config, start, resume, retry, acceptPlan, restoreGraph, pause: () => session.controller?.abort() };
+}

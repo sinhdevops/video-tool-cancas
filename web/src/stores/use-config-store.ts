@@ -17,6 +17,7 @@ export type ChannelModel = {
 };
 
 export type ModelChannel = {
+    localPipeline?: boolean;
     id: string;
     name: string;
     baseUrl: string;
@@ -26,6 +27,8 @@ export type ModelChannel = {
 };
 
 export type AiConfig = {
+    additionalImageModels?: string[];
+    localImageSize?: string;
     channelMode: "remote" | "local";
     baseUrl: string;
     apiKey: string;
@@ -64,7 +67,7 @@ export type WebdavSyncConfig = {
     directory: string;
     lastSyncedAt: string;
 };
-export type ConfigTabKey = "channels" | "local-proxy" | "preferences" | "prompt-sources" | "webdav" | "local-storage";
+export type ConfigTabKey = "channels" | "local-models" | "local-proxy" | "preferences" | "prompt-sources" | "webdav" | "local-storage";
 
 export type ChannelCredentialsImportResult = {
     status: "created" | "updated" | "missing-base-url" | "invalid-base-url";
@@ -80,6 +83,8 @@ export const LOCAL_PROXY_COMMAND = "node canvas-proxy/index.js";
 export const DEFAULT_LOCAL_PROXY_URL = "http://127.0.0.1:23210";
 
 export const defaultConfig: AiConfig = {
+    additionalImageModels: [],
+    localImageSize: "768x768",
     channelMode: "local",
     baseUrl: LOCAL_CHATGPT2API_BASE_URL,
     apiKey: LOCAL_CHATGPT2API_KEY,
@@ -183,9 +188,12 @@ export function modelMatchesCapability(config: AiConfig, value: string, capabili
 }
 
 export function resolveModelForCapability(config: AiConfig, currentModel: string | undefined, capability: ModelCapability) {
+    if (currentModel === "__local_unconfigured__") return currentModel;
+    if (currentModel && decodeChannelModel(currentModel) && !findChannelModel(config, currentModel)) return currentModel;
     const defaultModel = capability === "image" ? config.imageModel : capability === "video" ? config.videoModel : capability === "audio" ? config.audioModel : config.textModel;
     const fallbackModel = capability === "image" ? defaultConfig.imageModel : capability === "video" ? defaultConfig.videoModel : capability === "audio" ? defaultConfig.audioModel : defaultConfig.textModel;
     if (currentModel && modelMatchesCapability(config, currentModel, capability)) return currentModel;
+    if (capability === "image" && isLocalImageModel(config, defaultModel) && !modelMatchesCapability(config, defaultModel, capability)) return defaultModel;
     if (defaultModel && modelMatchesCapability(config, defaultModel, capability)) return defaultModel;
     return fallbackModel;
 }
@@ -203,6 +211,7 @@ export function resolveModelScript(config: AiConfig, value: string) {
 }
 
 function isAiConfigReady(config: AiConfig, model: string) {
+    if (model === "__local_unconfigured__" || (decodeChannelModel(model) && !findChannelModel(config, model))) return false;
     const channel = resolveModelChannel(config, model);
     return Boolean(model.trim() && channel.baseUrl.trim() && channel.apiKey.trim());
 }
@@ -311,6 +320,7 @@ export function createModelChannel(channel?: Partial<ModelChannel>): ModelChanne
     const apiFormat = normalizeApiFormat(channel?.apiFormat);
     const requestedBaseUrl = channel?.baseUrl?.trim() || defaultBaseUrlForApiFormat(apiFormat);
     return {
+        localPipeline: Boolean(channel?.localPipeline),
         id: channel?.id?.trim() || nanoid(),
         name: channel?.name?.trim() || i18n.t("config.channels.newName"),
         baseUrl: isAllowedOutboundUrl(requestedBaseUrl) ? requestedBaseUrl : OPENAI_BASE_URL,
@@ -418,8 +428,8 @@ export function normalizeModelOptionValue(value: string | undefined, channels: M
     if (!model) return "";
     const decoded = decodeChannelModel(model);
     if (decoded) {
-        const channel = channels.find((item) => item.id === decoded.channelId);
-        return channel && channel.models.some((item) => item.name === decoded.model) ? model : "";
+        // Keep an explicit selection when its provider disappears; readiness checks report it.
+        return model;
     }
     const channel = channels.find((item) => item.models.some((entry) => entry.name === model)) || channels[0];
     return channel && channel.models.some((item) => item.name === model) ? encodeChannelModel(channel.id, model) : model;
@@ -441,6 +451,16 @@ export function resolveModelRequestConfig(config: AiConfig, value: string) {
         apiKey: channel.apiKey,
         apiFormat: channel.apiFormat,
     };
+}
+
+export function isLocalImageModel(config: AiConfig, value: string) {
+    const decoded = decodeChannelModel(value);
+    return value === "__local_unconfigured__" || decoded?.channelId === "local-pipeline" || Boolean(config.channels.find((channel) => channel.id === decoded?.channelId)?.localPipeline);
+}
+
+/** Preserve missing selections so a removed model fails explicitly instead of using another provider. */
+export function imageGenerationModels(config: AiConfig, primary: string) {
+    return isLocalImageModel(config, primary) ? Array.from(new Set([primary, ...(config.additionalImageModels || [])])) : [primary];
 }
 
 function normalizeChannels(config: AiConfig) {

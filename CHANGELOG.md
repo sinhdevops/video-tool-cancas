@@ -2,6 +2,10 @@
 
 ## Unreleased
 
++ [Added] Added an automated story-to-canvas workflow with validated character identities and scene casts, sequential reference-based image generation, persistent progress, and targeted regeneration.
+
++ [Added] Added a local ComfyUI image pipeline with verified SDXL-Lightning downloads, local-model settings, and per-model image generation alongside GPT/API providers.
++ [Fixed] Removed the unused Pro Components dependency that prevented npm installation with Ant Design 6.
 + [Fixed] Allowed local data and blob reads in the browser CSP so generated base64 images can be saved and reused without a Failed to fetch error.
 + [Changed] Configured the local AI provider to use `http://127.0.0.1:3001` with the local chatgpt2api credential and `gpt-5-6-thinking` as the default text model; untouched legacy OpenAI defaults are migrated automatically.
 + [Changed] Changed the local web application port from `3000` to `3333`; Docker and local integration references now use the same port while docs remain exposed on `3001`.

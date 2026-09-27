@@ -8,6 +8,12 @@ data/
 *.tsbuildinfo
 .DS_Store
 .idea
+model-ai/.venv/
+model-ai/ComfyUI/
+model-ai/models/
+model-ai/runtime.json
+model-ai/comfy-paths.json
+model-ai/__pycache__/
 web/dist
 
 **/dist

@@ -1,11 +1,11 @@
 import { type ReactNode, useState } from "react";
-import { ConfigProvider, Switch } from "antd";
+import { Button, ConfigProvider, Form, Input, InputNumber, Switch } from "antd";
 import { useTranslation } from "react-i18next";
 
 import i18n from "@/i18n";
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaRatioOptions, mediaScaleOptions, readMediaDimensions } from "@/lib/media-size";
-import type { AiConfig } from "@/stores/use-config-store";
+import { isLocalImageModel, type AiConfig } from "@/stores/use-config-store";
 
 const qualityOptions = [
     { value: "auto", labelKey: "auto" },
@@ -21,7 +21,7 @@ export const imageScaleOptions = mediaScaleOptions.map((value) => ({ value, labe
 
 type ImageSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "quality" | "size" | "count" | "background", value: string) => void;
+    onConfigChange: (key: "quality" | "size" | "count" | "background" | "localImageSize", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
@@ -48,6 +48,15 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
         const height = key === "height" ? next : dimensions.height;
         onConfigChange("size", `${alignDimension(width, snapDimensionToStep)}x${alignDimension(height, snapDimensionToStep)}`);
     };
+
+    if (isLocalImageModel(config, config.model || config.imageModel)) return <div className={className} style={{ color: theme.node.text }}>
+        <Form layout="vertical" requiredMark={false}>
+            <Form.Item label={t("localModels.size")} extra={t("localModels.sizeHint")}><Input value={config.localImageSize || "768x768"} onChange={(event) => onConfigChange("localImageSize", event.target.value)} /></Form.Item>
+            <Form.Item label={t("localModels.countPerModel")}><InputNumber min={1} max={maxCount} precision={0} value={count} onChange={(value) => onConfigChange("count", String(value || 1))} /></Form.Item>
+        </Form>
+        {transparentBackground && <div className="space-y-2"><p>{t("localModels.noTransparent")}</p><Button onClick={() => onConfigChange("background", "")}>{t("localModels.opaque")}</Button></div>}
+        <p className="text-xs" style={{ color: theme.node.muted }}>{t("localModels.textOnly")}</p>
+    </div>;
 
     return (
         <ImageSettingsTheme theme={theme}>

@@ -26,6 +26,7 @@ export type CanvasGenerationMode = "text" | "image" | "video" | "audio";
 export type CanvasImageGenerationType = "generation" | "edit";
 
 export type CanvasNodeImage = {
+    model?: string;
     id: string;
     status: CanvasNodeStatus;
     errorDetails?: string;
@@ -45,6 +46,9 @@ export type CanvasNodeText = {
 };
 
 export type CanvasNodeMetadata = {
+    storyWorkflowId?: string;
+    additionalImageModels?: string[];
+    localImageSize?: string;
     content?: string;
     composerContent?: string;
     prompt?: string;

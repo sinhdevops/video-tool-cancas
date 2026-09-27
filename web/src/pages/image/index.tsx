@@ -11,7 +11,7 @@ import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
 import { AssetPickerModal, type InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
-import { modelOptionLabel, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { imageGenerationModels, isLocalImageModel, modelOptionLabel, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { nanoid } from "nanoid";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
@@ -23,6 +23,7 @@ import type { ReferenceImage } from "@/types/image";
 import i18n from "@/i18n";
 
 type GeneratedImage = {
+    model?: string;
     id: string;
     dataUrl: string;
     storageKey?: string;
@@ -34,6 +35,7 @@ type GeneratedImage = {
 };
 
 type GenerationResult = {
+    model?: string;
     id: string;
     status: "pending" | "success" | "failed";
     image?: GeneratedImage;
@@ -59,7 +61,7 @@ type GenerationLog = {
     images: GeneratedImage[];
 };
 
-type GenerationLogConfig = Pick<AiConfig, "model" | "imageModel" | "quality" | "size" | "count">;
+type GenerationLogConfig = Pick<AiConfig, "model" | "imageModel" | "quality" | "size" | "count" | "additionalImageModels" | "localImageSize">;
 
 type UpdateAiConfig = <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
 
@@ -173,16 +175,24 @@ export default function ImagePage() {
         setRunning(true);
         if (agentTaskId) updateAgentTask(agentTaskId, { status: "running", error: undefined });
         setPreviewLog(null);
-        setResults(Array.from({ length: generationCount }, () => ({ id: nanoid(), status: "pending" })));
+        const models = imageGenerationModels(snapshot.config, model);
+        if (models.some((item) => !isAiConfigReady(snapshot.config, item) || (isLocalImageModel(snapshot.config, model) && !isLocalImageModel(snapshot.config, item)))) {
+            setRunning(false);
+            message.error(t("localModels.selectionMissing"));
+            if (agentTaskId) updateAgentTask(agentTaskId, { status: "failed", error: t("localModels.selectionMissing") });
+            return;
+        }
+        const slots = models.flatMap((item) => Array.from({ length: generationCount }, () => item));
+        setResults(slots.map((item) => ({ id: nanoid(), status: "pending", model: item })));
         const batchStartedAt = performance.now();
         setStartedAt(batchStartedAt);
 
-        const tasks = Array.from({ length: generationCount }, (_, index) => runGenerationSlot(index, snapshot));
+        const tasks = slots.map((item, index) => runGenerationSlot(index, { ...snapshot, config: { ...snapshot.config, model: item } }));
 
         const result = await Promise.allSettled(tasks);
         const successImages = result.filter((item): item is PromiseFulfilledResult<GeneratedImage> => item.status === "fulfilled").map((item) => item.value);
         const successCount = successImages.length;
-        const failCount = generationCount - successCount;
+        const failCount = slots.length - successCount;
         const failed = result.find((item): item is PromiseRejectedResult => item.status === "rejected");
         const error = failed?.reason instanceof Error ? failed.reason.message : failCount ? t("workbench.generationFailed") : undefined;
         if (agentTaskId) updateAgentTask(agentTaskId, { status: successCount ? "succeeded" : "failed", successCount, failCount, error: successCount ? undefined : error });
@@ -301,7 +311,9 @@ export default function ImagePage() {
         if (log.config.quality) updateConfig("quality", log.config.quality);
         if (log.config.size) updateConfig("size", log.config.size);
         if (log.config.count) updateConfig("count", log.config.count);
-        setResults(log.images.map((image) => ({ id: image.id, status: "success", image })));
+        updateConfig("additionalImageModels", log.config.additionalImageModels || []);
+        if (log.config.localImageSize) updateConfig("localImageSize", log.config.localImageSize);
+        setResults(log.images.map((image) => ({ id: image.id, model: image.model, status: "success", image })));
     };
 
     const buildRequestSnapshot = () => {
@@ -325,7 +337,7 @@ export default function ImagePage() {
             const image = result[0];
             if (!image) throw new Error(t("imageWorkbench.missingResult"));
             const stored = await uploadImage(image.dataUrl);
-            const nextImage: GeneratedImage = { id: image.id, dataUrl: stored.url, ...(stored.storageKey ? { storageKey: stored.storageKey } : {}), durationMs: performance.now() - itemStartedAt, width: stored.width, height: stored.height, bytes: stored.bytes, mimeType: stored.mimeType };
+            const nextImage: GeneratedImage = { id: image.id, model: snapshot.config.model, dataUrl: stored.url, ...(stored.storageKey ? { storageKey: stored.storageKey } : {}), durationMs: performance.now() - itemStartedAt, width: stored.width, height: stored.height, bytes: stored.bytes, mimeType: stored.mimeType };
             setResults((value) => updateResultAt(value, index, { status: "success", image: nextImage }));
             return nextImage;
         } catch (error) {
@@ -337,6 +349,8 @@ export default function ImagePage() {
     const retryResult = async (index: number) => {
         const snapshot = buildRequestSnapshot();
         if (!snapshot) return;
+        snapshot.config.model = results[index]?.model || results[index]?.image?.model || snapshot.config.model;
+        if (!isAiConfigReady(snapshot.config, snapshot.config.model)) { message.error(t("localModels.selectionMissing")); return; }
         setPreviewLog(null);
         setResults((value) => updateResultAt(value, index, { status: "pending", error: undefined, image: undefined }));
         const retryStartedAt = performance.now();
@@ -408,6 +422,7 @@ export default function ImagePage() {
                                     </div>
                                 </div>
                                 <Input.TextArea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={7} placeholder={t("imageWorkbench.promptPlaceholder")} />
+                                <div className="mt-3"><ModelPicker config={effectiveConfig} value={model} onChange={(value) => updateConfig("imageModel", value)} additionalModels={config.additionalImageModels} onAdditionalModelsChange={(value) => updateConfig("additionalImageModels", value)} capability="image" fullWidth /></div>
                             </div>
 
                             <div className="min-w-0">
@@ -471,7 +486,7 @@ export default function ImagePage() {
 
                             <div className="flex items-center justify-between rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm dark:border-stone-800 dark:bg-stone-900 sm:hidden">
                                 <span className="truncate text-stone-500 dark:text-stone-400">
-                                    {modelOptionLabel(effectiveConfig, model)} · {effectiveConfig.size} · {effectiveConfig.quality}
+                                    {modelOptionLabel(effectiveConfig, model)} · {isLocalImageModel(effectiveConfig, model) ? effectiveConfig.localImageSize : `${effectiveConfig.size} · ${effectiveConfig.quality}`}
                                 </span>
                                 <Button size="small" type="text" icon={<SlidersHorizontal className="size-4" />} onClick={() => setSettingsOpen(true)}>
                                     {t("workbench.adjust")}
@@ -499,14 +514,16 @@ export default function ImagePage() {
                         </div>
                         {results.length ? (
                             <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
-                                {results.map((result, index) =>
-                                    result.status === "success" && result.image ? (
-                                        <ResultImageCard key={result.id} image={result.image} index={index} onEdit={addResultToReferences} onDownload={downloadImage} onSaveAsset={saveResultToAssets} />
+                                {results.map((result, index) => <div key={result.id} className="min-w-0 space-y-2">
+                                    {result.model && <div className="truncate text-xs text-muted-foreground" title={modelOptionLabel(effectiveConfig, result.model)}>{modelOptionLabel(effectiveConfig, result.model)}</div>}
+                                    {result.status === "success" && result.image ? (
+                                        <ResultImageCard image={result.image} index={index} onEdit={addResultToReferences} onDownload={downloadImage} onSaveAsset={saveResultToAssets} />
                                     ) : result.status === "failed" ? (
-                                        <FailedImageCard key={result.id} error={result.error || t("workbench.generationFailed")} onRetry={() => retryResult(index)} />
+                                        <FailedImageCard error={result.error || t("workbench.generationFailed")} onRetry={() => retryResult(index)} />
                                     ) : (
-                                        <PendingImageCard key={result.id} />
-                                    ),
+                                        <PendingImageCard />
+                                    )}
+                                    </div>,
                                 )}
                             </div>
                         ) : (
@@ -562,10 +579,10 @@ function GenerationSettings({ config, model, updateConfig, openConfigDialog }: {
         <>
             <label className="col-span-2 block min-w-0 sm:col-span-1">
                 <span className="mb-1.5 block text-sm font-semibold sm:mb-2 sm:text-base">{t("workbench.model")}</span>
-                <ModelPicker config={config} value={model} onChange={(value) => updateConfig("imageModel", value)} capability="image" fullWidth onMissingConfig={() => openConfigDialog(false)} />
+                <ModelPicker config={config} value={model} onChange={(value) => updateConfig("imageModel", value)} additionalModels={config.additionalImageModels} onAdditionalModelsChange={(value) => updateConfig("additionalImageModels", value)} capability="image" fullWidth onMissingConfig={() => openConfigDialog(false)} />
             </label>
             <div className="col-span-2">
-                <ImageSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="space-y-4" maxCount={10} />
+                <ImageSettingsPanel config={{ ...config, model }} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="space-y-4" maxCount={10} />
             </div>
         </>
     );
@@ -827,6 +844,8 @@ function serializeLog(log: GenerationLog): GenerationLog {
 
 function normalizeLogConfig(log: Partial<GenerationLog>): GenerationLogConfig {
     return {
+        additionalImageModels: log.config?.additionalImageModels || [],
+        localImageSize: log.config?.localImageSize,
         model: log.config?.model || log.model || "",
         imageModel: log.config?.imageModel || log.model || "",
         quality: log.config?.quality || log.quality || "",
@@ -875,6 +894,8 @@ function buildLog({
     images: GeneratedImage[];
 }): GenerationLog {
     const logConfig = {
+        additionalImageModels: config.additionalImageModels,
+        localImageSize: config.localImageSize,
         model: config.model,
         imageModel: config.imageModel,
         quality: config.quality,
@@ -893,8 +914,8 @@ function buildLog({
         durationMs,
         successCount,
         failCount,
-        imageCount: Number(logConfig.count) || successCount,
-        size: logConfig.size,
+        imageCount: successCount + failCount,
+        size: isLocalImageModel(config, config.model) ? config.localImageSize || "768x768" : logConfig.size,
         quality: logConfig.quality,
         status,
         images,

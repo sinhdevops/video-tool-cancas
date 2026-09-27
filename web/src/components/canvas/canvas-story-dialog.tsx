@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { Alert, Button, Input, Modal, Progress, Select, Tag } from "antd";
+import { useTranslation } from "react-i18next";
+import { modelOptionLabel, selectableModelsByCapability, isLocalImageModel } from "@/stores/use-config-store";
+import type { useStoryWorkflow } from "@/pages/canvas/hooks/use-story-workflow";
+
+export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean; onClose: () => void; controller: ReturnType<typeof useStoryWorkflow> }) {
+    const { t } = useTranslation();
+    const { workflow, busy, error, config } = controller;
+    const [source, setSource] = useState("");
+    const [style, setStyle] = useState("");
+    const [textModel, setTextModel] = useState(config.textModel);
+    const [imageModel, setImageModel] = useState(config.imageModel || config.model);
+    const [editing, setEditing] = useState<{ id: string; prompt: string; description?: string; characterIds?: string[] } | null>(null);
+    const [editingPlan, setEditingPlan] = useState<string | null>(null);
+    const complete = workflow?.tasks.filter((task) => task.status === "succeeded").length || 0;
+    const choices = (capability: "text" | "image") => selectableModelsByCapability(config, capability).filter((model) => !isLocalImageModel(config, model)).map((model) => ({ value: model, label: modelOptionLabel(config, model) }));
+    return <>
+        <Modal title={t("story.title")} open={open} onCancel={onClose} footer={null} width={920}>
+            <div className="space-y-5" data-canvas-no-zoom>
+                <p className="text-sm text-muted-foreground">{t("story.description")}</p>
+                {(error || workflow?.error) && <Alert type="error" showIcon title={error || workflow?.error} />}
+                {!workflow ? <>
+                    <label className="block space-y-2"><span>{t("story.source")}</span><Input.TextArea value={source} onChange={(event) => setSource(event.target.value)} rows={9} placeholder={t("story.sourceHint")} disabled={busy} /></label>
+                    <label className="block space-y-2"><span>{t("story.style")}</span><Input value={style} onChange={(event) => setStyle(event.target.value)} placeholder={t("story.styleHint")} disabled={busy} /></label>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="space-y-2"><span className="block">{t("story.textModel")}</span><Select className="w-full" aria-label={t("story.textModel")} value={textModel} options={choices("text")} onChange={setTextModel} disabled={busy} /></label>
+                        <label className="space-y-2"><span className="block">{t("story.imageModel")}</span><Select className="w-full" aria-label={t("story.imageModel")} value={imageModel} options={choices("image")} onChange={setImageModel} disabled={busy} /></label>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t("story.defaults", { size: config.size })}</p>
+                    <Button type="primary" loading={busy} disabled={!source.trim() || !textModel || !imageModel} onClick={() => void controller.start(source, style, textModel, imageModel)}>{t("story.start")}</Button>
+                </> : <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div><strong>{workflow.plan?.title || t("story.title")}</strong><div className="mt-1 text-xs text-muted-foreground">{t(`story.status.${busy ? workflow.status : workflow.status === "running" || workflow.status === "analyzing" ? "paused" : workflow.status}`)} · {complete}/{workflow.tasks.length}</div></div>
+                        {busy ? <Button onClick={controller.pause}>{t("story.pause")}</Button> : workflow.status !== "completed" && <Button type="primary" onClick={() => void controller.resume()}>{t(workflow.plan ? "story.resume" : "story.reanalyze")}</Button>}
+                    </div>
+                    <Progress percent={workflow.tasks.length ? Math.round(complete / workflow.tasks.length * 100) : 0} status={busy ? "active" : workflow.status === "attention" ? "exception" : undefined} />
+                    <p className="text-xs text-muted-foreground">{t("story.resumeHint")}</p>
+                    {workflow.plan && <div><p className="text-xs text-muted-foreground">{t("story.graphHint")}</p><Button type="text" disabled={busy} onClick={() => void controller.restoreGraph()}>{t("story.restoreGraph")}</Button></div>}
+                    <div className="max-h-[50vh] space-y-3 overflow-y-auto">
+                        {workflow.tasks.map((task) => {
+                            const entity = task.kind === "character" ? workflow.plan!.characters.find((item) => item.id === task.entityId)! : workflow.plan!.scenes.find((item) => item.id === task.entityId)!;
+                            const cast = "characterIds" in entity ? entity.characterIds.map((id) => workflow.plan!.characters.find((item) => item.id === id)!.name).join(", ") : entity.role;
+                            return <div key={task.id} className="rounded-lg border border-border p-3">
+                                <div className="flex items-center justify-between gap-3"><strong className="text-sm">{"name" in entity ? entity.name : entity.title}</strong><Tag>{t(`story.status.${task.status === "running" && !busy ? "interrupted" : task.status}`)}</Tag></div>
+                                <p className="mt-1 text-xs text-muted-foreground">{t(`story.${task.kind}`)} · {cast || t("story.noCast")}</p>
+                                {"description" in entity && <p className="mt-2 text-sm">{entity.description}</p>}
+                                {"sourceText" in entity && <p className="mt-2 text-sm italic">{entity.sourceText}</p>}
+                                {task.error && <p className="mt-2 text-sm text-destructive">{task.error}</p>}
+                                {task.status === "blocked" && <p className="mt-2 text-sm text-muted-foreground">{t("story.blockedHint")}</p>}
+                                <Button size="small" type="text" disabled={busy} onClick={() => setEditing({ id: task.id, prompt: entity.prompt, ...("description" in entity ? { description: entity.description } : { characterIds: entity.characterIds }) })}>{t("story.editRetry")}</Button>
+                            </div>;
+                        })}
+                        {workflow.rawPlan && !workflow.plan && <><details><summary>{t("story.rawPlan")}</summary><pre className="whitespace-pre-wrap break-words text-xs">{workflow.rawPlan}</pre></details><Button disabled={busy} onClick={() => setEditingPlan(workflow.rawPlan!)}>{t("story.repairPlan")}</Button></>}
+                    </div>
+                </>}
+            </div>
+        </Modal>
+        <Modal title={t("story.editRetry")} open={Boolean(editing)} onCancel={() => setEditing(null)} onOk={() => { if (editing) void controller.retry(editing.id, editing.prompt, editing.description, editing.characterIds); setEditing(null); }} okText={t("story.retry")} okButtonProps={{ disabled: busy || !editing?.prompt.trim() }}>
+            <p className="mb-3 text-sm text-muted-foreground">{t("story.invalidateHint")}</p>
+            {editing?.description !== undefined && <label className="mb-3 block space-y-2"><span>{t("story.profile")}</span><Input.TextArea rows={4} value={editing.description} onChange={(event) => setEditing((current) => current && { ...current, description: event.target.value })} /></label>}
+            {editing?.characterIds && <label className="mb-3 block space-y-2"><span>{t("story.cast")}</span><Select className="w-full" mode="multiple" value={editing.characterIds} options={workflow?.plan?.characters.map((character) => ({ value: character.id, label: character.name }))} onChange={(characterIds: string[]) => setEditing((current) => current && { ...current, characterIds })} /></label>}
+            <Input.TextArea aria-label={t("story.prompt")} rows={9} value={editing?.prompt || ""} onChange={(event) => setEditing((current) => current && { ...current, prompt: event.target.value })} />
+        </Modal>
+        <Modal title={t("story.repairPlan")} open={editingPlan !== null} onCancel={() => setEditingPlan(null)} onOk={() => { if (editingPlan !== null) void controller.acceptPlan(editingPlan); setEditingPlan(null); }} okText={t("story.start")} okButtonProps={{ disabled: busy || !editingPlan?.trim() }} width={800}>
+            <Input.TextArea aria-label={t("story.rawPlan")} rows={18} value={editingPlan || ""} onChange={(event) => setEditingPlan(event.target.value)} />
+        </Modal>
+    </>;
+}

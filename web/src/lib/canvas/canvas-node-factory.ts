@@ -42,6 +42,8 @@ export function referenceUrl(image: ReferenceImage) {
 
 export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
     return {
+        additionalImageModels: config.additionalImageModels,
+        localImageSize: config.localImageSize,
         generationType: type,
         model: config.model,
         size: config.size,
