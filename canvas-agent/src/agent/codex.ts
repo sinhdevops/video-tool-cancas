@@ -15,6 +15,9 @@ import type { AgentAttachment, AgentEmit, AgentPermissionMode } from "./types.js
 
 type CodexRunOptions = { threadId?: string; cwd?: string; permissionMode?: AgentPermissionMode; model?: string; effort?: CodexReasoningEffort; skill?: CodexSkillSelector; messageText?: string; appEmit?: AgentEmit; onStart?: () => void; onThread?: (threadId: string) => void; onTurn?: (turnId: string) => void; onFinish?: () => void };
 type CodexSkillDraftInput = { model?: string; effort?: CodexReasoningEffort } & ({ source: "conversation"; threadId: string } | { source: "canvas"; snapshot: CanvasSnapshot });
+type CodexPromptSynthesisInput = { prompt: string; model?: string; effort?: CodexReasoningEffort; images?: string[] };
+type CodexTextSynthesisInput = CodexPromptSynthesisInput;
+type CodexImageGenerationInput = CodexPromptSynthesisInput;
 
 const skillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const skillDraftSchema = z.object({
@@ -27,6 +30,8 @@ const skillDraftSchema = z.object({
 }).strict().superRefine((draft, context) => {
     if (draft.defaultPrompt && !mentionsSkill(draft.defaultPrompt, draft.name)) context.addIssue({ code: "custom", path: ["defaultPrompt"], message: `The default prompt must include $${draft.name}` });
 });
+const promptSynthesisSchema = z.object({ prompt: z.string().trim().min(1) }).strict();
+const textSynthesisSchema = z.object({ text: z.string().min(1) }).strict();
 
 const SKILL_DRAFT_OUTPUT_SCHEMA: JsonRecord = {
     type: "object",
@@ -40,6 +45,18 @@ const SKILL_DRAFT_OUTPUT_SCHEMA: JsonRecord = {
         shortDescription: { anyOf: [{ type: "string", maxLength: 0 }, { type: "string", minLength: 25, maxLength: 64 }] },
         defaultPrompt: { type: "string", maxLength: 1024 },
     },
+};
+const PROMPT_SYNTHESIS_OUTPUT_SCHEMA: JsonRecord = {
+    type: "object",
+    additionalProperties: false,
+    required: ["prompt"],
+    properties: { prompt: { type: "string", minLength: 1 } },
+};
+const TEXT_SYNTHESIS_OUTPUT_SCHEMA: JsonRecord = {
+    type: "object",
+    additionalProperties: false,
+    required: ["text"],
+    properties: { text: { type: "string", minLength: 1 } },
 };
 
 export type AgentSkillDraft = z.infer<typeof skillDraftSchema>;
@@ -69,6 +86,27 @@ export async function runCodexTurn(prompt: string, lifecycleEmit: AgentEmit, att
 /** Generate an editable draft from the current conversation or specified web canvas without writing Skill files. */
 export async function generateCodexSkillDraft(emit: AgentEmit, cwd: string, input: CodexSkillDraftInput): Promise<AgentSkillDraft> {
     const queued = codexQueue.catch(() => undefined).then(() => generateCodexSkillDraftNow(emit, cwd, input));
+    codexQueue = queued;
+    return await queued;
+}
+
+/** Improve an image prompt in an isolated, read-only Codex CLI OAuth session. */
+export async function synthesizeCodexPrompt(emit: AgentEmit, cwd: string, input: CodexPromptSynthesisInput): Promise<string> {
+    const queued = codexQueue.catch(() => undefined).then(() => synthesizeCodexPromptNow(emit, cwd, input));
+    codexQueue = queued;
+    return await queued;
+}
+
+/** Generate structured text in an isolated, read-only Codex CLI OAuth session. */
+export async function synthesizeCodexText(emit: AgentEmit, cwd: string, input: CodexTextSynthesisInput): Promise<string> {
+    const queued = codexQueue.catch(() => undefined).then(() => synthesizeCodexTextNow(emit, cwd, input));
+    codexQueue = queued;
+    return await queued;
+}
+
+/** Generate an image in an isolated Codex account session using its built-in image model. */
+export async function generateCodexImage(emit: AgentEmit, cwd: string, input: CodexImageGenerationInput): Promise<string[]> {
+    const queued = codexQueue.catch(() => undefined).then(() => generateCodexImageNow(emit, cwd, input));
     codexQueue = queued;
     return await queued;
 }
@@ -262,6 +300,61 @@ async function generateCodexSkillDraftNow(emit: AgentEmit, cwd: string, input: C
         return parsed.data;
     } finally {
         if (threadId) await app.closeSkillDraftThread(threadId).catch((error) => logger.warn("Failed to release Skill draft thread", { threadId, error }));
+    }
+}
+
+async function synthesizeCodexPromptNow(emit: AgentEmit, cwd: string, input: CodexPromptSynthesisInput) {
+    const app = await getCodexApp(emit);
+    let threadId = "";
+    try {
+        const thread = await app.startPromptSynthesisThread(cwd);
+        threadId = String(field(thread, "id") || "");
+        const raw = await app.generateSkillDraft(threadId, input.prompt, PROMPT_SYNTHESIS_OUTPUT_SCHEMA, input.model, input.effort, input.images || []);
+        let value: unknown;
+        try {
+            value = JSON.parse(raw);
+        } catch {
+            throw new Error("The prompt synthesis result returned by Codex is not valid JSON");
+        }
+        const parsed = promptSynthesisSchema.safeParse(value);
+        if (!parsed.success) throw new Error("The prompt synthesis result returned by Codex has an invalid format");
+        return parsed.data.prompt;
+    } finally {
+        if (threadId) await app.closeSkillDraftThread(threadId).catch((error) => logger.warn("Failed to release prompt synthesis thread", { threadId, error }));
+    }
+}
+
+async function synthesizeCodexTextNow(emit: AgentEmit, cwd: string, input: CodexTextSynthesisInput) {
+    const app = await getCodexApp(emit);
+    let threadId = "";
+    try {
+        const thread = await app.startTextSynthesisThread(cwd);
+        threadId = String(field(thread, "id") || "");
+        const raw = await app.generateSkillDraft(threadId, input.prompt, TEXT_SYNTHESIS_OUTPUT_SCHEMA, input.model, input.effort, input.images || []);
+        let value: unknown;
+        try {
+            value = JSON.parse(raw);
+        } catch {
+            throw new Error("The text result returned by Codex is not valid JSON");
+        }
+        const parsed = textSynthesisSchema.safeParse(value);
+        if (!parsed.success) throw new Error("The text result returned by Codex has an invalid format");
+        return parsed.data.text;
+    } finally {
+        if (threadId) await app.closeSkillDraftThread(threadId).catch((error) => logger.warn("Failed to release text synthesis thread", { threadId, error }));
+    }
+}
+
+async function generateCodexImageNow(emit: AgentEmit, cwd: string, input: CodexImageGenerationInput) {
+    const app = await getCodexApp(emit);
+    let threadId = "";
+    try {
+        const thread = await app.startImageGenerationThread(cwd);
+        threadId = String(field(thread, "id") || "");
+        const prompt = ["$imagegen", "Generate exactly one image. Use the attached images as visual references in their supplied order. Return the generated image itself, not a written description.", input.prompt].filter(Boolean).join("\n\n");
+        return await app.generateBuiltInImage(threadId, prompt, input.images || [], input.model, input.effort);
+    } finally {
+        if (threadId) await app.closeSkillDraftThread(threadId).catch((error) => logger.warn("Failed to release image generation thread", { threadId, error }));
     }
 }
 

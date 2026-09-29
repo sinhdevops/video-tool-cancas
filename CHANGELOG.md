@@ -2,6 +2,11 @@
 
 ## Unreleased
 
++ [Fixed] Report unreachable provider endpoints with safe browser diagnostics, and clarify that story analysis and image generation use separately selected models.
++ [Added] Added Codex built-in GPT Image generation and editing through the signed-in local Canvas Agent, with explicit provider routing, usage, and story-model snapshot guidance.
++ [Added] Added Codex CLI OAuth for Canvas prompt improvement and story analysis, with image-reference vision inputs and an optional configured text-API provider.
++ [Added] Added Google Flow image generation, image editing, and single-image-to-video through the local Flowboard Agent and its signed-in Chrome session bridge; video tasks can resume after page reload.
+
 + [Fixed] Image model pickers now normalize saved model names and explain unavailable selections with a provider-settings shortcut; first-time configuration retains the configured default provider.
 
 + [Fixed] Story model selectors now follow saved provider configuration, hide unavailable selections, and enforce text/image capabilities before execution.

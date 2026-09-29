@@ -41,6 +41,27 @@ export type AgentSkillDraftInput = { source: "conversation" | "canvas"; threadId
 export type AgentSkillsResponse = { ok?: boolean; data?: AgentSkillSummary[]; errors?: unknown[] };
 export type AgentSkillResponse = { ok?: boolean; data?: AgentSkillDetail };
 export type AgentSkillDraftResponse = { ok?: boolean; data?: AgentSkillDraft };
+export type AgentPromptSynthesisResponse = { ok?: boolean; prompt?: string };
+export type AgentTextSynthesisResponse = { ok?: boolean; text?: string };
+
+export async function generateCodexImage(endpoint: string, token: string, input: { prompt: string; model?: string; effort?: AgentReasoningEffort; images?: string[] }, signal?: AbortSignal) {
+    endpoint = assertLoopbackUrl(endpoint, "Canvas Agent").replace(/\/$/, "");
+    const url = `${endpoint}/agent/codex/image?token=${encodeURIComponent(token)}`;
+    let response: Response;
+    try {
+        response = await fetch(url, jsonPost(input, signal));
+    } catch (error) {
+        if (signal?.aborted) throw error;
+        throw new Error(i18n.t("canvas.promptPanel.codexImageAgentUnavailable"));
+    }
+    if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new AgentApiError(response.status, data);
+    }
+    const blob = await response.blob();
+    if (!blob.size || !blob.type.startsWith("image/")) throw new Error(i18n.t("canvas.promptPanel.codexImageInvalidResponse"));
+    return await blobToDataUrl(blob);
+}
 
 export async function postState(endpoint: string, token: string, clientId: string, snapshot: CanvasAgentSnapshot | null) {
     try {
@@ -106,6 +127,14 @@ export function createCodexSkillDraft(endpoint: string, token: string, input: Ag
     return fetchAgentJson<AgentSkillDraftResponse>(endpoint, token, "/agent/codex/skills/draft", jsonPost(input));
 }
 
+export function synthesizeCodexPrompt(endpoint: string, token: string, input: { prompt: string; model?: string; effort?: AgentReasoningEffort; images?: string[] }) {
+    return fetchAgentJson<AgentPromptSynthesisResponse>(endpoint, token, "/agent/codex/prompt", jsonPost(input));
+}
+
+export function synthesizeCodexText(endpoint: string, token: string, input: { prompt: string; model?: string; effort?: AgentReasoningEffort; images?: string[] }, signal?: AbortSignal) {
+    return fetchAgentJson<AgentTextSynthesisResponse>(endpoint, token, "/agent/codex/text", jsonPost(input, signal));
+}
+
 export function updateCodexSkill(endpoint: string, token: string, name: string, input: AgentSkillInput) {
     return fetchAgentJson<AgentSkillResponse>(endpoint, token, `/agent/codex/skills/${encodeURIComponent(name)}`, jsonPost(input));
 }
@@ -139,6 +168,15 @@ export async function discoverAgentConfig(endpoint: string) {
     }
 }
 
-function jsonPost(body: unknown): RequestInit {
-    return { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+function jsonPost(body: unknown, signal?: AbortSignal): RequestInit {
+    return { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal };
+}
+
+function blobToDataUrl(blob: Blob) {
+    return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error(i18n.t("canvas.promptPanel.codexImageInvalidResponse")));
+        reader.onerror = () => reject(reader.error || new Error(i18n.t("canvas.promptPanel.codexImageInvalidResponse")));
+        reader.readAsDataURL(blob);
+    });
 }

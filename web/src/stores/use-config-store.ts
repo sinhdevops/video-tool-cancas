@@ -4,11 +4,17 @@ import { persist } from "zustand/middleware";
 import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
-import { assertAllowedOutboundUrl, assertLoopbackUrl, isAllowedOutboundUrl } from "@/lib/network-policy";
+import { assertAllowedOutboundUrl, assertLoopbackUrl, isAllowedOutboundUrl, isLoopbackUrl } from "@/lib/network-policy";
 
 export type ApiCallFormat = "openai" | "gemini";
 export type ModelCapability = "image" | "video" | "text" | "audio";
 export type ReasoningEffort = "auto" | "low" | "medium" | "high" | "xhigh";
+export type PromptSynthesisProvider = "codex" | "api";
+
+export const FLOWBOARD_IMAGE_MODEL = "flowboard::nano-banana-pro";
+export const FLOWBOARD_VIDEO_MODEL = "flowboard::veo-3.1-i2v";
+export const CODEX_OAUTH_TEXT_MODEL = "codex::oauth";
+export const CODEX_APP_IMAGE_MODEL = "codex::image-generation";
 
 export type ChannelModel = {
     name: string;
@@ -38,6 +44,10 @@ export type AiConfig = {
     imageModel: string;
     videoModel: string;
     textModel: string;
+    promptModel: string;
+    promptProvider: PromptSynthesisProvider;
+    flowboardUrl: string;
+    flowboardProjectId: string;
     audioModel: string;
     audioVoice: string;
     audioFormat: string;
@@ -108,6 +118,10 @@ export const defaultConfig: AiConfig = {
     imageModel: "default::gpt-image-2",
     videoModel: "default::sora-2",
     textModel: "default::gpt-5-6-thinking",
+    promptModel: "default::gpt-5-6-thinking",
+    promptProvider: "codex",
+    flowboardUrl: "http://127.0.0.1:8434",
+    flowboardProjectId: "",
     audioModel: "default::gpt-4o-mini-tts",
     audioVoice: "alloy",
     audioFormat: "mp3",
@@ -179,12 +193,24 @@ function findChannelModel(config: AiConfig, value: string): { channel: ModelChan
 }
 
 export function modelCapabilityOf(config: AiConfig, value: string): ModelCapability | undefined {
+    if (value === CODEX_OAUTH_TEXT_MODEL) return "text";
+    if (value === CODEX_APP_IMAGE_MODEL) return "image";
+    if (value === FLOWBOARD_IMAGE_MODEL) return "image";
+    if (value === FLOWBOARD_VIDEO_MODEL) return "video";
     return findChannelModel(config, value)?.model.capability;
 }
 
 export function modelMatchesCapability(config: AiConfig, value: string, capability?: ModelCapability) {
     if (!capability) return true;
     return modelCapabilityOf(config, value) === capability;
+}
+
+export function isFlowboardModel(value: string) {
+    return value === FLOWBOARD_IMAGE_MODEL || value === FLOWBOARD_VIDEO_MODEL;
+}
+
+export function isIntegratedImageModel(value: string) {
+    return value === FLOWBOARD_IMAGE_MODEL || value === CODEX_APP_IMAGE_MODEL;
 }
 
 export function resolveModelForCapability(config: AiConfig, currentModel: string | undefined, capability: ModelCapability) {
@@ -200,7 +226,9 @@ export function resolveModelForCapability(config: AiConfig, currentModel: string
 
 export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
     if (!capability) return config.models;
-    return config.channels.flatMap((channel) => channel.models.filter((model) => model.capability === capability).map((model) => encodeChannelModel(channel.id, model.name)));
+    const providerModels = config.channels.flatMap((channel) => channel.models.filter((model) => model.capability === capability).map((model) => encodeChannelModel(channel.id, model.name)));
+    const integrationModels = capability === "image" ? [FLOWBOARD_IMAGE_MODEL, CODEX_APP_IMAGE_MODEL] : capability === "video" ? [FLOWBOARD_VIDEO_MODEL] : [];
+    return [...providerModels, ...integrationModels];
 }
 
 /** Custom model scripts are disabled in the local-only edition. */
@@ -211,6 +239,8 @@ export function resolveModelScript(config: AiConfig, value: string) {
 }
 
 function isAiConfigReady(config: AiConfig, model: string) {
+    if (model === CODEX_OAUTH_TEXT_MODEL || model === CODEX_APP_IMAGE_MODEL) return true;
+    if (model === FLOWBOARD_IMAGE_MODEL || model === FLOWBOARD_VIDEO_MODEL) return isLoopbackUrl(config.flowboardUrl);
     if (model === "__local_unconfigured__" || (decodeChannelModel(model) && !findChannelModel(config, model))) return false;
     const channel = resolveModelChannel(config, model);
     return Boolean(model.trim() && channel.baseUrl.trim() && channel.apiKey.trim());
@@ -276,6 +306,10 @@ export const useConfigStore = create<ConfigStore>()(
                         imageModel: normalizeModelOptionValue(config.imageModel || config.model, channels),
                         videoModel: normalizeModelOptionValue(config.videoModel, channels),
                         textModel: normalizeModelOptionValue(config.textModel || config.model, channels),
+                        promptModel: normalizeModelOptionValue(config.promptModel || config.textModel || config.model, channels),
+                        promptProvider: config.promptProvider === "api" ? "api" : "codex",
+                        flowboardUrl: isLoopbackUrl(config.flowboardUrl || defaultConfig.flowboardUrl) ? config.flowboardUrl || defaultConfig.flowboardUrl : defaultConfig.flowboardUrl,
+                        flowboardProjectId: typeof config.flowboardProjectId === "string" ? config.flowboardProjectId.trim() : "",
                         audioModel: normalizeModelOptionValue(config.audioModel || defaultConfig.audioModel, channels),
                         audioVoice: config.audioVoice || defaultConfig.audioVoice,
                         audioFormat: config.audioFormat || defaultConfig.audioFormat,
@@ -413,6 +447,10 @@ export function modelOptionName(value: string) {
 }
 
 export function modelOptionLabel(config: AiConfig, value: string) {
+    if (value === CODEX_OAUTH_TEXT_MODEL) return i18n.t("settingsPanels.model.codexOAuth");
+    if (value === CODEX_APP_IMAGE_MODEL) return i18n.t("settingsPanels.model.codexImage");
+    if (value === FLOWBOARD_IMAGE_MODEL) return i18n.t("settingsPanels.model.flowImage");
+    if (value === FLOWBOARD_VIDEO_MODEL) return i18n.t("settingsPanels.model.flowVideo");
     const decoded = decodeChannelModel(value);
     if (!decoded) return value;
     const channel = config.channels.find((item) => item.id === decoded.channelId);
@@ -481,7 +519,7 @@ function normalizeChannels(config: AiConfig) {
                 baseUrl: config.baseUrl || defaultConfig.baseUrl,
                 apiKey: config.apiKey || "",
                 apiFormat: config.apiFormat || defaultConfig.apiFormat,
-                models: normalizeChannelModels([config.model, config.imageModel, config.videoModel, config.textModel, config.audioModel].map(modelOptionName)),
+                models: normalizeChannelModels([config.model, config.imageModel, config.videoModel, config.textModel, config.promptModel, config.audioModel].map(modelOptionName)),
             }),
         );
     }

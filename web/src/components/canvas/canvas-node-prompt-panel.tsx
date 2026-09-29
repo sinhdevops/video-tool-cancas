@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { ArrowUp, LoaderCircle, Maximize2, Square } from "lucide-react";
-import { Button, Modal, Tooltip } from "antd";
+import { ArrowUp, LoaderCircle, Maximize2, Sparkles, Square } from "lucide-react";
+import { App, Button, Modal, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -23,6 +23,7 @@ type CanvasNodePromptPanelProps = {
     node: CanvasNodeData;
     isRunning: boolean;
     onPromptChange: (nodeId: string, prompt: string) => void;
+    onEnhancePrompt: (nodeId: string, prompt: string) => Promise<string>;
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => void;
     onGenerate: (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => void;
     onStop: (nodeId: string) => void;
@@ -35,7 +36,8 @@ type CanvasNodePromptPanelProps = {
     modeOverride?: CanvasNodeGenerationMode; // Plugin nodes set their generation type through useBuiltinPanel.mode.
 };
 
-export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, onConfigChange, onGenerate, onStop, mentionReferences = [], connectedNodes = [], onDisconnectReference, onStartReferenceSelection, onImageSettingsOpenChange, modeOverride }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, onEnhancePrompt, onConfigChange, onGenerate, onStop, mentionReferences = [], connectedNodes = [], onDisconnectReference, onStartReferenceSelection, onImageSettingsOpenChange, modeOverride }: CanvasNodePromptPanelProps) {
+    const { message } = App.useApp();
     const { t } = useTranslation();
     const globalConfig = useEffectiveConfig();
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
@@ -47,6 +49,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
     const isEditingExistingContent = hasTextContent || hasImageContent;
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
+    const [enhancingPrompt, setEnhancingPrompt] = useState(false);
 
     // Restore prompts only when switching nodes; preserve the current input after generation on the same node.
     useEffect(() => {
@@ -68,6 +71,20 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
 
     const openExpandedEditor = () => {
         setExpanded(true);
+    };
+
+    const enhancePrompt = async () => {
+        if (!prompt.trim() || enhancingPrompt || isRunning) return;
+        setEnhancingPrompt(true);
+        try {
+            const improved = await onEnhancePrompt(node.id, prompt);
+            updatePrompt(improved);
+            message.success(t("canvas.promptPanel.promptImproved"));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("canvas.promptPanel.promptImproveFailed"));
+        } finally {
+            setEnhancingPrompt(false);
+        }
     };
 
     return (
@@ -96,6 +113,19 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                         <Button type="text" className="!h-8 !w-8 !min-w-8 shrink-0 !rounded-full !bg-transparent !p-0" style={{ color: theme.node.text }} icon={<Maximize2 className="size-3.5" />} onClick={openExpandedEditor} aria-label={t("canvas.promptPanel.expandEditor")} />
                     </Tooltip>
                     <CanvasPromptLibrary onSelect={updatePrompt} />
+                    {mode === "image" && (
+                        <Tooltip title={t("canvas.promptPanel.improvePrompt")}>
+                            <Button
+                                type="text"
+                                className="!h-8 !w-8 !min-w-8 shrink-0 !rounded-full !bg-transparent !p-0"
+                                style={{ color: theme.node.text }}
+                                icon={enhancingPrompt ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                                disabled={!prompt.trim() || isRunning || enhancingPrompt}
+                                onClick={() => void enhancePrompt()}
+                                aria-label={t("canvas.promptPanel.improvePrompt")}
+                            />
+                        </Tooltip>
+                    )}
                     {mode === "image" ? (
                         <>
                             <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} additionalModels={node.metadata?.additionalImageModels} onAdditionalModelsChange={[CanvasNodeType.Image, CanvasNodeType.Text, CanvasNodeType.Config].includes(node.type as CanvasNodeType) ? (additionalImageModels) => onConfigChange(node.id, { additionalImageModels }) : undefined} capability="image" onMissingConfig={() => openConfigDialog(true)} className="max-w-[240px]" />

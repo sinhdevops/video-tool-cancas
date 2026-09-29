@@ -39,7 +39,11 @@ export async function importAppConfig(file: File) {
     config.imageModel = normalizeModelOptionValue(config.imageModel, safeChannels) || defaultConfig.imageModel;
     config.videoModel = normalizeModelOptionValue(config.videoModel, safeChannels) || defaultConfig.videoModel;
     config.textModel = normalizeModelOptionValue(config.textModel, safeChannels) || defaultConfig.textModel;
+    config.promptModel = normalizeModelOptionValue(config.promptModel || config.textModel, safeChannels) || defaultConfig.textModel;
     config.audioModel = normalizeModelOptionValue(config.audioModel, safeChannels) || defaultConfig.audioModel;
+    config.promptProvider = config.promptProvider === "api" ? "api" : "codex";
+    config.flowboardUrl = isLoopbackUrl(config.flowboardUrl || defaultConfig.flowboardUrl) ? config.flowboardUrl || defaultConfig.flowboardUrl : defaultConfig.flowboardUrl;
+    config.flowboardProjectId = typeof config.flowboardProjectId === "string" ? config.flowboardProjectId.trim() : "";
     const webdav = data.webdav?.url && isLoopbackUrl(data.webdav.url) ? data.webdav : defaultWebdavSyncConfig;
     useConfigStore.setState({ config, webdav });
     usePromptSourceStore.setState({ sources: data.promptSources.sources.filter((source) => isLoopbackUrl(source.url)), schedule: { intervalMinutes: 0, lastFetchedAt: "" } });

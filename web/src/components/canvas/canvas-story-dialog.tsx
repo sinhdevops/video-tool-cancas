@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Alert, Button, Input, Modal, Progress, Select, Tag } from "antd";
 import { useTranslation } from "react-i18next";
-import { modelOptionLabel, normalizeModelOptionValue, selectableModelsByCapability, isLocalImageModel, useConfigStore } from "@/stores/use-config-store";
+import { CODEX_APP_IMAGE_MODEL, CODEX_OAUTH_TEXT_MODEL, FLOWBOARD_IMAGE_MODEL, modelOptionLabel, normalizeModelOptionValue, selectableModelsByCapability, isLocalImageModel, useConfigStore } from "@/stores/use-config-store";
+import { useAgentStore } from "@/stores/use-agent-store";
 import type { useStoryWorkflow } from "@/pages/canvas/hooks/use-story-workflow";
 
 export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean; onClose: () => void; controller: ReturnType<typeof useStoryWorkflow> }) {
@@ -14,13 +15,15 @@ export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean
     const [editing, setEditing] = useState<{ id: string; prompt: string; description?: string; characterIds?: string[] } | null>(null);
     const [editingPlan, setEditingPlan] = useState<string | null>(null);
     const complete = workflow?.tasks.filter((task) => task.status === "succeeded").length || 0;
-    const choices = (capability: "text" | "image") => selectableModelsByCapability(config, capability).filter((model) => !isLocalImageModel(config, model)).map((model) => ({ value: model, label: modelOptionLabel(config, model) }));
+    const choices = (capability: "text" | "image") => [...selectableModelsByCapability(config, capability), ...(capability === "text" ? [CODEX_OAUTH_TEXT_MODEL] : [])].filter((model) => !isLocalImageModel(config, model)).map((model) => ({ value: model, label: modelOptionLabel(config, model) }));
     const textOptions = choices("text");
     const imageOptions = choices("image");
-    const textCandidate = normalizeModelOptionValue(selectedTextModel ?? config.textModel, config.channels);
+    const textCandidate = normalizeModelOptionValue(selectedTextModel ?? (config.promptProvider === "codex" ? CODEX_OAUTH_TEXT_MODEL : config.textModel), config.channels);
     const imageCandidate = normalizeModelOptionValue(selectedImageModel ?? (config.imageModel || config.model), config.channels);
     const textModel = textOptions.some((option) => option.value === textCandidate) ? textCandidate : "";
     const imageModel = imageOptions.some((option) => option.value === imageCandidate) ? imageCandidate : "";
+    const imageProviderHint = imageModel === CODEX_APP_IMAGE_MODEL ? t("story.codexImageHint") : imageModel === FLOWBOARD_IMAGE_MODEL ? t("story.flowImageHint") : imageModel ? t("story.providerImageHint") : "";
+    const needsCanvasAgent = textModel === CODEX_OAUTH_TEXT_MODEL || imageModel === CODEX_APP_IMAGE_MODEL;
     return <>
         <Modal title={t("story.title")} open={open} onCancel={onClose} footer={null} width={920}>
             <div className="space-y-5" data-canvas-no-zoom>
@@ -33,13 +36,15 @@ export function CanvasStoryDialog({ open, onClose, controller }: { open: boolean
                         <label className="space-y-2"><span className="block">{t("story.textModel")}</span><Select className="w-full" aria-label={t("story.textModel")} placeholder={t("story.selectTextModel")} showSearch optionFilterProp="label" value={textModel || undefined} options={textOptions} onChange={setTextModel} disabled={busy} /></label>
                         <label className="space-y-2"><span className="block">{t("story.imageModel")}</span><Select className="w-full" aria-label={t("story.imageModel")} placeholder={t("story.selectImageModel")} showSearch optionFilterProp="label" value={imageModel || undefined} options={imageOptions} onChange={setImageModel} disabled={busy} /></label>
                     </div>
+                    {imageProviderHint && <p className="text-xs text-muted-foreground">{imageProviderHint}</p>}
                     {(!textOptions.length || !imageOptions.length) && <Alert type="warning" showIcon title={t("story.missingModels")} />}
                     <Button type="text" disabled={busy} onClick={() => useConfigStore.getState().openConfigDialog(false, "channels")}>{t("story.manageModels")}</Button>
+                    {needsCanvasAgent && <Button type="text" disabled={busy} onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button>}
                     <p className="text-xs text-muted-foreground">{t("story.defaults", { size: config.size })}</p>
                     <Button type="primary" loading={busy} disabled={!source.trim() || !textModel || !imageModel} onClick={() => void controller.start(source, style, textModel, imageModel)}>{t("story.start")}</Button>
                 </> : <>
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div><strong>{workflow.plan?.title || t("story.title")}</strong><div className="mt-1 text-xs text-muted-foreground">{t(`story.status.${busy ? workflow.status : workflow.status === "running" || workflow.status === "analyzing" ? "paused" : workflow.status}`)} · {complete}/{workflow.tasks.length}</div></div>
+                        <div><strong>{workflow.plan?.title || t("story.title")}</strong><div className="mt-1 text-xs text-muted-foreground">{t(`story.status.${busy ? workflow.status : workflow.status === "running" || workflow.status === "analyzing" ? "paused" : workflow.status}`)} · {complete}/{workflow.tasks.length}</div><p className="mt-1 text-xs text-muted-foreground">{t("story.workflowModels", { textModel: modelOptionLabel(config, workflow.settings.textModel), imageModel: modelOptionLabel(config, workflow.settings.imageModel) })}</p><p className="m-0 text-xs text-muted-foreground">{t("story.workflowSnapshotHint")}</p></div>
                         {busy ? <Button onClick={controller.pause}>{t("story.pause")}</Button> : workflow.status !== "completed" && <Button type="primary" onClick={() => void controller.resume()}>{t(workflow.plan ? "story.resume" : "story.reanalyze")}</Button>}
                     </div>
                     <Progress percent={workflow.tasks.length ? Math.round(complete / workflow.tasks.length * 100) : 0} status={busy ? "active" : workflow.status === "attention" ? "exception" : undefined} />

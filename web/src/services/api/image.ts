@@ -1,7 +1,7 @@
-import axios from "axios";
+import axios, { type AxiosError } from "axios";
 
 import i18n from "@/i18n";
-import { buildApiUrl, isLocalImageModel, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { buildApiUrl, CODEX_APP_IMAGE_MODEL, CODEX_OAUTH_TEXT_MODEL, FLOWBOARD_IMAGE_MODEL, isLocalImageModel, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 import { assertLoopbackUrl } from "@/lib/network-policy";
 import { normalizePluginImages, runModelPlugin } from "./model-plugin";
 import { nanoid } from "nanoid";
@@ -9,6 +9,9 @@ import { dataUrlToFile } from "@/lib/image-utils";
 import { buildImageReferencePromptText } from "@/lib/image-reference-prompt";
 import { imageToDataUrl } from "@/services/image-storage";
 import { imageSizePresets, inferMediaScale } from "@/lib/media-size";
+import { requestFlowboardImageEdit, requestFlowboardImageGeneration } from "@/services/api/flowboard";
+import { generateCodexImage, interruptCodexTurn, synthesizeCodexText } from "@/services/api/canvas-agent";
+import { useAgentStore } from "@/stores/use-agent-store";
 import type { ReferenceImage } from "@/types/image";
 
 const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
@@ -313,8 +316,16 @@ function readApiErrorMessage(value: unknown): string {
 function readAxiosError(error: unknown, fallback: string) {
     if (axios.isCancel(error)) return apiText("requestCanceled");
     if (axios.isAxiosError(error)) {
+        const origin = axiosRequestOrigin(error);
+        console.error("[Infinite Canvas] AI provider request failed", {
+            origin,
+            method: error.config?.method?.toUpperCase(),
+            code: error.code,
+            status: error.response?.status,
+            message: error.message,
+        });
         if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") return apiText("imageTimeout");
-        if (!error.response && error.code === "ERR_NETWORK") return apiText("requestFailed");
+        if (!error.response && error.code === "ERR_NETWORK") return apiText("networkFailed", { origin: origin || "unknown host" });
         const responseData = error.response?.data;
         // Prefer the API error from the response body.
         const apiMsg = readApiErrorMessage(responseData);
@@ -329,6 +340,14 @@ function readAxiosError(error: unknown, fallback: string) {
     return error instanceof Error ? readApiErrorMessage(error.message) || error.message : fallback;
 }
 
+function axiosRequestOrigin(error: AxiosError) {
+    try {
+        return new URL(error.config?.url || "", error.config?.baseURL).origin;
+    } catch {
+        return "";
+    }
+}
+
 function readStatusError(status: number | undefined, fallback: string) {
     if (status === 401 || status === 403) return apiText("authenticationFailed");
     if (status === 429) return apiText("rateLimited");
@@ -341,6 +360,30 @@ function readStatusError(status: number | undefined, fallback: string) {
 function withSystemPrompt(config: AiConfig, prompt: string) {
     const systemPrompt = config.systemPrompt.trim();
     return systemPrompt ? `${systemPrompt}\n\n${prompt}` : prompt;
+}
+
+async function requestCodexImages(config: AiConfig, prompt: string, references: ReferenceImage[], options?: RequestOptions) {
+    const agent = useAgentStore.getState();
+    if (!agent.url.trim() || !agent.token.trim()) throw new Error(i18n.t("canvas.promptPanel.codexUnavailable"));
+    const count = Math.max(1, Math.min(15, Math.floor(Math.abs(Number(config.count)) || 1)));
+    const images = await Promise.all(references.map((image) => imageToDataUrl(image, { signal: options?.signal })));
+    const requestPrompt = withSystemPrompt(config, references.length ? buildImageReferencePromptText(prompt, references) : prompt);
+    const results = [];
+    try {
+        for (let index = 0; index < count; index += 1) {
+            options?.signal?.throwIfAborted();
+            const variationPrompt = count > 1 ? `${requestPrompt}\n\nCreate a distinct variation ${index + 1} of ${count}.` : requestPrompt;
+            const dataUrl = await generateCodexImage(agent.url, agent.token, { prompt: variationPrompt, model: agent.model || undefined, effort: agent.reasoningEffort || undefined, images }, options?.signal);
+            results.push({ id: nanoid(), dataUrl });
+        }
+    } catch (error) {
+        if (options?.signal?.aborted) {
+            await interruptCodexTurn(agent.url, agent.token).catch(() => undefined);
+            throw new DOMException("Aborted", "AbortError");
+        }
+        throw error;
+    }
+    return results;
 }
 
 function aiApiUrl(config: AiConfig, path: string) {
@@ -725,6 +768,8 @@ function parseGeminiImagePayload(payload: GeminiPayload) {
 }
 
 export async function requestGeneration(config: AiConfig, prompt: string, options?: RequestOptions) {
+    if ((config.model || config.imageModel) === CODEX_APP_IMAGE_MODEL) return await requestCodexImages(config, prompt, [], options);
+    if ((config.model || config.imageModel) === FLOWBOARD_IMAGE_MODEL) return await requestFlowboardImageGeneration(config, prompt, options);
     if (isLocalImageModel(config, config.model || config.imageModel)) {
         const local = resolveModelRequestConfig(config, config.model || config.imageModel);
         assertLoopbackUrl(local.baseUrl, "Local model pipeline");
@@ -800,6 +845,8 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
 }
 
 export async function requestEdit(config: AiConfig, prompt: string, references: ReferenceImage[], options?: RequestOptions) {
+    if ((config.model || config.imageModel) === CODEX_APP_IMAGE_MODEL) return await requestCodexImages(config, prompt, references, options);
+    if ((config.model || config.imageModel) === FLOWBOARD_IMAGE_MODEL) return await requestFlowboardImageEdit(config, prompt, references, options);
     if (isLocalImageModel(config, config.model || config.imageModel)) throw new Error(i18n.t("localModels.textOnly"));
     const requestConfig = resolveModelRequestConfig(config, config.model || config.imageModel);
     const n = Math.max(1, Math.min(15, Math.floor(Math.abs(Number(config.count)) || 1)));
@@ -868,6 +915,29 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
 }
 
 export async function requestImageQuestion(config: AiConfig, messages: AiTextMessage[], onDelta: (text: string) => void, options?: RequestOptions) {
+    if ((config.model || config.textModel) === CODEX_OAUTH_TEXT_MODEL) {
+        const agent = useAgentStore.getState();
+        if (!agent.url.trim() || !agent.token.trim()) throw new Error(i18n.t("canvas.promptPanel.codexUnavailable"));
+        const prompt = messages.map((message) => {
+            const content = typeof message.content === "string" ? message.content : message.content.map((part) => part.type === "text" ? part.text : "[An image reference is attached]").join("\n");
+            return `${message.role.toUpperCase()}:\n${content}`;
+        }).join("\n\n");
+        const images = messages.flatMap((message) => Array.isArray(message.content) ? message.content.flatMap((part) => part.type === "image_url" && part.image_url.url.startsWith("data:image/") ? [part.image_url.url] : []) : []);
+        let result: Awaited<ReturnType<typeof synthesizeCodexText>>;
+        try {
+            result = await synthesizeCodexText(agent.url, agent.token, { prompt, model: agent.model || undefined, effort: agent.reasoningEffort || undefined, images }, options?.signal);
+        } catch (error) {
+            if (options?.signal?.aborted) {
+                await interruptCodexTurn(agent.url, agent.token).catch(() => undefined);
+                throw new DOMException("Aborted", "AbortError");
+            }
+            throw error;
+        }
+        const text = (result.text || "").trim();
+        if (!text) throw new Error(apiText("noContent"));
+        onDelta(text);
+        return text;
+    }
     const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);
     const script = resolveModelScript(config, config.model || config.textModel);
     if (script) {

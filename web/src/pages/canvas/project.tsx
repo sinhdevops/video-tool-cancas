@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { createVideoGenerationTask, isVideoTaskFailed, storeGeneratedVideo, waitForVideoGenerationTask } from "@/services/api/video";
-import { defaultConfig, imageGenerationModels, isLocalImageModel, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { defaultConfig, imageGenerationModels, isLocalImageModel, modelMatchesCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { improveImagePrompt } from "@/services/api/prompt-synthesis";
 import { ensureImagePreview, uploadImage } from "@/services/image-storage";
 import { uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
@@ -319,7 +320,7 @@ function InfiniteCanvasPage() {
         async (nodeId: string, config: Parameters<typeof buildGenerationConfig>[0], prompt: string, images: Parameters<typeof createVideoGenerationTask>[2], signal: AbortSignal, extra: CanvasNodeData["metadata"] = {}, videos: ReferenceVideo[] = [], audios: ReferenceAudio[] = []) => {
             const task = await createVideoGenerationTask(config, prompt, images, { signal, videos, audios });
             if (task.provider !== "plugin") {
-                setNodes((prev) => prev.map((item) => (item.id === nodeId ? { ...item, metadata: { ...item.metadata, videoTaskId: task.id, videoTaskProvider: task.provider === "gemini" ? "gemini" : "openai", model: config.model } } : item)));
+                setNodes((prev) => prev.map((item) => (item.id === nodeId ? { ...item, metadata: { ...item.metadata, videoTaskId: task.id, videoTaskProvider: task.provider === "gemini" || task.provider === "flowboard" ? task.provider : "openai", model: config.model } } : item)));
             }
             const video = await storeGeneratedVideo(await waitForVideoGenerationTask(config, task, { signal }));
             setNodes((prev) => prev.map((item) => (item.id === nodeId ? applyGeneratedVideo(item, video, { prompt, model: config.model, ...extra }) : item)));
@@ -346,7 +347,9 @@ function InfiniteCanvasPage() {
                 setRunningNodeId(node.id);
                 setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
                 controller = startGenerationRequest(node.id, node.id, node.id);
-                const video = await storeGeneratedVideo(await waitForVideoGenerationTask(generationConfig, { id: taskId, provider: node.metadata?.videoTaskProvider === "gemini" ? "gemini" : "openai", model: generationConfig.model }, { signal: controller.signal }));
+                const taskProvider = node.metadata?.videoTaskProvider;
+                const provider = taskProvider === "gemini" || taskProvider === "flowboard" ? taskProvider : "openai";
+                const video = await storeGeneratedVideo(await waitForVideoGenerationTask(generationConfig, { id: taskId, provider, model: generationConfig.model }, { signal: controller.signal }));
                 setNodes((prev) =>
                     prev.map((item) =>
                         item.id === node.id
@@ -1790,6 +1793,30 @@ function InfiniteCanvasPage() {
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, prompt } } : node)));
     }, []);
 
+    const handleEnhanceNodePrompt = useCallback(async (nodeId: string, prompt: string) => {
+        if (effectiveConfig.promptProvider === "api") {
+            const model = effectiveConfig.promptModel || effectiveConfig.textModel;
+            if (!modelMatchesCapability(effectiveConfig, model, "text") || !isAiConfigReady(effectiveConfig, model)) {
+                openConfigDialog(false, "preferences");
+                throw new Error(t("canvas.promptPanel.promptModelUnavailable"));
+            }
+        } else if (!useAgentStore.getState().token.trim()) {
+            openAgentPanel();
+            throw new Error(t("canvas.promptPanel.codexUnavailable"));
+        }
+        const context = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, prompt);
+        const nodeById = new Map(nodesRef.current.map((node) => [node.id, node]));
+        const references = context.referenceImages.map((image, index) => {
+            const referenceNode = nodeById.get(image.id);
+            return {
+                label: imageReferenceLabel(index),
+                title: referenceNode?.title || image.name,
+                description: referenceNode?.metadata?.prompt?.trim() || undefined,
+            };
+        });
+        return improveImagePrompt(effectiveConfig, prompt, context.prompt === prompt ? "" : context.prompt.slice(prompt.length).trim(), references, context.referenceImages);
+    }, [effectiveConfig, isAiConfigReady, openAgentPanel, openConfigDialog, t]);
+
     const handleConfigNodeChange = useCallback((nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
         if (openStoryNode(nodeId)) return;
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? applyNodeConfigPatch(node, patch) : node)));
@@ -3098,6 +3125,7 @@ function InfiniteCanvasPage() {
                     mentionReferences={mentionReferencesByNodeId.get(panelNode.id) || EMPTY_REFERENCES}
                     connectedNodes={connectedNodesByNodeId.get(panelNode.id) || []}
                     onPromptChange={handleNodePromptChange}
+                    onEnhancePrompt={handleEnhanceNodePrompt}
                     onConfigChange={handleConfigNodeChange}
                     onGenerate={handleGenerateNode}
                     onStop={confirmStopGeneration}
@@ -3110,7 +3138,7 @@ function InfiniteCanvasPage() {
                     }}
                 />
             ),
-        [configInputsById, confirmStopGeneration, connectedNodesByNodeId, disconnectNodeReference, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, mentionReferencesByNodeId, nodes, renderPluginPanel, runningNodeId, startNodeReferenceSelection],
+        [configInputsById, confirmStopGeneration, connectedNodesByNodeId, disconnectNodeReference, handleConfigNodeChange, handleEnhanceNodePrompt, handleGenerateNode, handleNodePromptChange, mentionReferencesByNodeId, nodes, renderPluginPanel, runningNodeId, startNodeReferenceSelection],
     );
 
     const renderNodeContentPanel = useCallback(

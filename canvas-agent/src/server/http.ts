@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 
-import { archiveCodexThread, CodexSkillLookupError, configureCodexSkill, generateCodexSkillDraft, interruptCodexTurn, isRecoverableThreadError, listCodexModels, listCodexSkills, listCodexThreads, readCodexThread, resolveCodexApproval, resolveCodexSkill, resumeCodexThread, runCodexTurn, startCodexThread, summarizeCodexThread } from "../agent/codex.js";
+import { archiveCodexThread, CodexSkillLookupError, configureCodexSkill, generateCodexImage, generateCodexSkillDraft, interruptCodexTurn, isRecoverableThreadError, listCodexModels, listCodexSkills, listCodexThreads, readCodexThread, resolveCodexApproval, resolveCodexSkill, resumeCodexThread, runCodexTurn, startCodexThread, summarizeCodexThread, synthesizeCodexPrompt, synthesizeCodexText } from "../agent/codex.js";
 import type { CodexReasoningEffort, CodexSkillSelector } from "../agent/codex-protocol.js";
 import { messageMetadataStore } from "../agent/message-metadata.js";
 import type { AgentAttachment, AgentPermissionMode } from "../agent/types.js";
@@ -174,6 +175,99 @@ export function startHttpServer() {
         res.json({ ok: true, workspace, conversation: session.conversationStateSnapshot });
     });
     app.get("/agent/codex/models", route(async (_req, res) => res.json({ ok: true, ...(await listCodexModels(emit)) })));
+    app.post("/agent/codex/prompt", codexMutation(async (req, res) => {
+        const prompt = String(req.body?.prompt || "").trim();
+        if (!prompt) return res.status(400).json({ ok: false, error: "Prompt content is required" });
+        const imageInputs = req.body?.images === undefined ? [] : req.body.images;
+        if (!Array.isArray(imageInputs)) return res.status(400).json({ ok: false, error: "Prompt images must be an array of data URLs" });
+        const workspace = ensureSiteWorkspace(config);
+        const model = String(req.body?.model || "") || undefined;
+        const effort = reasoningEffort(req.body?.effort);
+        skillDraftRunning = true;
+        let tempDir = "";
+        try {
+            const images: string[] = [];
+            if (imageInputs.length) tempDir = await mkdtemp(path.join(os.tmpdir(), "infinite-canvas-prompt-"));
+            for (const [index, value] of imageInputs.entries()) {
+                const match = typeof value === "string" ? /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/.exec(value) : null;
+                if (!match) return res.status(400).json({ ok: false, error: "Prompt image data URL is invalid or unsupported" });
+                const extension = match[1] === "image/jpeg" ? "jpg" : match[1].slice("image/".length);
+                const imagePath = path.join(tempDir, `reference-${index}.${extension}`);
+                await writeFile(imagePath, Buffer.from(match[2], "base64"));
+                images.push(imagePath);
+            }
+            const result = await synthesizeCodexPrompt(emit, workspace.workspacePath, { prompt, model, effort, images });
+            res.json({ ok: true, prompt: result });
+        } finally {
+            skillDraftRunning = false;
+            if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch((error) => logger.warn("Failed to remove prompt synthesis images", { error }));
+        }
+    }));
+    app.post("/agent/codex/text", codexMutation(async (req, res) => {
+        const prompt = String(req.body?.prompt || "").trim();
+        if (!prompt) return res.status(400).json({ ok: false, error: "Text task content is required" });
+        const imageInputs = req.body?.images === undefined ? [] : req.body.images;
+        if (!Array.isArray(imageInputs)) return res.status(400).json({ ok: false, error: "Text task images must be an array of data URLs" });
+        const workspace = ensureSiteWorkspace(config);
+        const model = String(req.body?.model || "") || undefined;
+        const effort = reasoningEffort(req.body?.effort);
+        skillDraftRunning = true;
+        let tempDir = "";
+        try {
+            const images: string[] = [];
+            if (imageInputs.length) tempDir = await mkdtemp(path.join(os.tmpdir(), "infinite-canvas-text-"));
+            for (const [index, value] of imageInputs.entries()) {
+                const match = typeof value === "string" ? /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/.exec(value) : null;
+                if (!match) return res.status(400).json({ ok: false, error: "Text task image data URL is invalid or unsupported" });
+                const extension = match[1] === "image/jpeg" ? "jpg" : match[1].slice("image/".length);
+                const imagePath = path.join(tempDir, `reference-${index}.${extension}`);
+                await writeFile(imagePath, Buffer.from(match[2], "base64"));
+                images.push(imagePath);
+            }
+            const text = await synthesizeCodexText(emit, workspace.workspacePath, { prompt, model, effort, images });
+            res.json({ ok: true, text });
+        } finally {
+            skillDraftRunning = false;
+            if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch((error) => logger.warn("Failed to remove text synthesis images", { error }));
+        }
+    }));
+    app.post("/agent/codex/image", codexMutation(async (req, res) => {
+        const prompt = String(req.body?.prompt || "").trim();
+        if (!prompt) return res.status(400).json({ ok: false, error: "Image prompt content is required" });
+        const imageInputs = req.body?.images === undefined ? [] : req.body.images;
+        if (!Array.isArray(imageInputs)) return res.status(400).json({ ok: false, error: "Image references must be an array of data URLs" });
+        const model = String(req.body?.model || "") || undefined;
+        const effort = reasoningEffort(req.body?.effort);
+        skillDraftRunning = true;
+        let tempDir = "";
+        try {
+            tempDir = await mkdtemp(path.join(os.tmpdir(), "infinite-canvas-image-"));
+            const images: string[] = [];
+            for (const [index, value] of imageInputs.entries()) {
+                const match = typeof value === "string" ? /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/.exec(value) : null;
+                if (!match) return res.status(400).json({ ok: false, error: "Image reference data URL is invalid or unsupported" });
+                const extension = match[1] === "image/jpeg" ? "jpg" : match[1].slice("image/".length);
+                const imagePath = path.join(tempDir, `reference-${index}.${extension}`);
+                await writeFile(imagePath, Buffer.from(match[2], "base64"));
+                images.push(imagePath);
+            }
+            const [generatedPath] = await generateCodexImage(emit, tempDir, { prompt, model, effort, images });
+            if (!generatedPath) throw new Error("Codex did not return a generated image file");
+            const imagePath = path.resolve(tempDir, generatedPath);
+            const relativeImagePath = path.relative(tempDir, imagePath);
+            if (!relativeImagePath || relativeImagePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativeImagePath)) throw new Error("Codex returned an image outside its temporary generation workspace");
+            const file = await stat(imagePath);
+            if (!file.isFile() || file.size === 0) throw new Error("Codex generated image is empty or is not a file");
+            const contentType = ({ ".avif": "image/avif", ".gif": "image/gif", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" } as Record<string, string>)[path.extname(imagePath).toLowerCase()];
+            if (!contentType) throw new Error("Codex returned an unsupported image format");
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("Content-Type", contentType);
+            res.send(await readFile(imagePath));
+        } finally {
+            skillDraftRunning = false;
+            if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch((error) => logger.warn("Failed to remove Codex image generation workspace", { error }));
+        }
+    }));
     app.get("/agent/codex/skills", route(async (req, res) => {
         const workspace = ensureSiteWorkspace(config);
         const result = await listCodexSkills(emit, workspace.workspacePath, String(req.query.forceReload || "") === "1");

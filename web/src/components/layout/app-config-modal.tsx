@@ -10,17 +10,20 @@ import { ConfigLocalProxy } from "@/components/layout/config-local-proxy";
 import { ConfigLocalModels } from "@/components/layout/config-local-models";
 import { ConfigPromptSources } from "@/components/layout/config-prompt-sources";
 import { ConfigLocalStorage } from "@/components/layout/config-local-storage";
+import { ConfigFlowboard } from "@/components/layout/config-flowboard";
 import type { AppLocale } from "@/i18n";
 import { exportAppConfig, importAppConfig } from "@/services/config-file";
 import { syncAppDataToWebdav, type AppSyncDomainKey, type AppSyncProgressEvent } from "@/services/app-sync";
 import { testWebdavConnection, WEBDAV_MANIFEST_FILE_NAME } from "@/services/webdav-sync";
 import { audioFormatOptions, audioVoiceOptions, normalizeAudioSpeedValue } from "@/lib/audio-generation";
 import { createModelChannel, modelOptionsFromChannels, normalizeModelOptionValue, selectableModelsByCapability, useConfigStore, type AiConfig, type ApiCallFormat, type ConfigTabKey, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
+import { useAgentStore } from "@/stores/use-agent-store";
 
 type ModelGroup = {
     capability: ModelCapability;
     modelKey: "imageModel" | "videoModel" | "textModel" | "audioModel";
     labelKey: string;
+    descriptionKey?: string;
 };
 
 type WebdavDomainProgress = {
@@ -229,13 +232,40 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                         children: (
                             <Form layout="vertical" requiredMark={false}>
                                 <div className="mb-2 text-sm font-semibold">{t("config.preferences.defaultModels")}</div>
-                                <div className="mb-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                                <div className="mb-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                                     {modelGroups.map((group) => (
-                                        <Form.Item key={group.modelKey} label={t(group.labelKey)} className="mb-0">
+                                        <Form.Item key={group.modelKey} label={t(group.labelKey)} extra={group.descriptionKey ? t(group.descriptionKey) : undefined} className="mb-0">
                                             <ModelPicker config={config} value={config[group.modelKey]} onChange={(model) => updateConfig(group.modelKey, model)} capability={group.capability} fullWidth />
                                         </Form.Item>
                                     ))}
                                 </div>
+                                <div className="mb-6 rounded-xl border border-border/70 p-4">
+                                    <div className="mb-1 text-sm font-semibold">{t("config.preferences.promptSynthesis")}</div>
+                                    <p className="mb-4 text-xs leading-relaxed text-muted-foreground">{t("config.preferences.promptSynthesisDescription")}</p>
+                                    <div className="grid gap-3 md:grid-cols-2">
+                                        <Form.Item label={t("config.preferences.promptProvider")} className="mb-0">
+                                            <Select value={config.promptProvider} options={[{ value: "codex", label: t("config.preferences.promptProviderCodex") }, { value: "api", label: t("config.preferences.promptProviderApi") }]} onChange={(value: "codex" | "api") => updateConfig("promptProvider", value)} />
+                                        </Form.Item>
+                                        {config.promptProvider === "api" ? (
+                                            <Form.Item label={t("config.preferences.defaultPromptModel")} extra={t("config.preferences.defaultPromptModelDescription")} className="mb-0">
+                                                <ModelPicker config={config} value={config.promptModel} onChange={(model) => updateConfig("promptModel", model)} capability="text" fullWidth />
+                                            </Form.Item>
+                                        ) : (
+                                            <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-muted/30 p-3">
+                                                <p className="m-0 max-w-xl text-xs leading-relaxed text-muted-foreground">{t("config.preferences.promptProviderCodexHint")}</p>
+                                                <Button size="small" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="mb-6 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border/70 p-4">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="mb-1 text-sm font-semibold">{t("config.preferences.codexImageTitle")}</div>
+                                        <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t("config.preferences.codexImageDescription")}</p>
+                                    </div>
+                                    <Button size="small" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button>
+                                </div>
+                                <ConfigFlowboard />
                                 <div className="mb-2 text-sm font-semibold">{t("config.preferences.generation")}</div>
                                 <div className="grid gap-4 md:grid-cols-4">
                                     <Form.Item label={t("config.preferences.canvasImageCount")} extra={t("config.preferences.canvasImageCountDescription")} className="mb-4">
