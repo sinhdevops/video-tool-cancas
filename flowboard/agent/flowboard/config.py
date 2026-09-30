@@ -9,13 +9,13 @@ def _load_dotenv(path: Path) -> None:
 
     Exists because the Flow migration made two settings mandatory
     (FLOWBOARD_FLOW_PROJECT_ID, FLOWBOARD_PAYGATE_TIER) and there was nowhere
-    durable to put them: ``make agent`` runs uvicorn directly, so anything
-    only `export`ed is lost with the shell it was typed into.
+    durable to put them: the Windows launcher runs uvicorn directly, so values
+    set only in a temporary shell are easy to lose.
 
     The real environment always wins — this only supplies what is missing, so
-    `FLOWBOARD_PAYGATE_TIER=... make agent` and the test suite's own env still
-    override the file. Not python-dotenv: the agent has no other use for the
-    dependency and the format worth supporting is three lines of parsing.
+    shell overrides and the test suite's own environment still take precedence.
+    Not python-dotenv: the agent has no other use for the dependency and the
+    format worth supporting is three lines of parsing.
     """
     try:
         raw = path.read_text()
@@ -41,9 +41,9 @@ STORAGE_DIR = Path(os.getenv("FLOWBOARD_STORAGE", ROOT / "storage"))
 DB_PATH = Path(os.getenv("FLOWBOARD_DB", STORAGE_DIR / "flowboard.db"))
 
 # There is deliberately no HTTP_PORT here. Nothing in `flowboard` reads
-# one — uvicorn takes the port from `--port` in the Makefile, which is the
-# single real knob (`FLOWBOARD_HTTP_PORT ?= 8434` there). A constant that
-# nothing imports reads like configuration and silently isn't.
+# one — uvicorn takes the port from `--port` in start-windows.ps1, which is the
+# single real knob. A constant that nothing imports reads like configuration
+# and silently isn't.
 WS_HOST = os.getenv("FLOWBOARD_WS_HOST", "127.0.0.1")
 
 # This one IS live — `ws_server.py` binds it. Default moved off 9223,

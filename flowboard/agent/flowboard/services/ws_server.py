@@ -5,7 +5,7 @@ extension's `background.js` opens a WebSocket to the agent and POSTs
 responses back over HTTP, and the two ports are independent.
 
 The port is ``EXTENSION_WS_PORT`` (default 8355; the HTTP side defaults to
-8434 via the Makefile). The extension hardcodes both, so moving either one
+8434 in the Windows launcher). The extension hardcodes both, so moving either one
 means editing ``extension/background.js`` and ``extension/manifest.json``
 to match.
 """
