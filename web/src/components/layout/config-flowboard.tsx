@@ -10,7 +10,8 @@ export function ConfigFlowboard() {
     const { t } = useTranslation();
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
-    const [status, setStatus] = useState<FlowboardStatus | null>(null);
+    const status = useConfigStore((state) => state.flowboardStatus) as FlowboardStatus | null;
+    const setFlowboardStatus = useConfigStore((state) => state.setFlowboardStatus);
     const [checking, setChecking] = useState(false);
     const [savingProject, setSavingProject] = useState(false);
 
@@ -18,11 +19,11 @@ export function ConfigFlowboard() {
         setChecking(true);
         try {
             const next = await getFlowboardStatus(config);
-            setStatus(next);
-            if (!next.connected) throw new Error(t("config.preferences.flowboardAgentUnavailable"));
-            message.success(next.extensionConnected ? t("config.preferences.flowboardExtensionConnected") : t("config.preferences.flowboardExtensionUnavailable"));
+            setFlowboardStatus(next);
+            if (next.connected && next.extensionConnected && next.projectId) message.success(t("config.preferences.flowboardConnectionReady"));
+            else message.warning(t("config.preferences.flowboardConnectionIncomplete"));
         } catch (error) {
-            setStatus(null);
+            setFlowboardStatus(null);
             message.error(error instanceof Error ? error.message : t("config.preferences.flowboardAgentUnavailable"));
         } finally {
             setChecking(false);
@@ -34,7 +35,7 @@ export function ConfigFlowboard() {
         try {
             const project = await setFlowboardProject(config, config.flowboardProjectId);
             updateConfig("flowboardProjectId", project.flow_project_id || "");
-            setStatus((current) => current ? { ...current, projectId: project.flow_project_id || "" } : current);
+            setFlowboardStatus(status ? { ...status, projectId: project.flow_project_id || "" } : null);
             message.success(t("config.preferences.flowboardProjectSaved"));
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("config.preferences.flowboardProjectSaveFailed"));
@@ -58,11 +59,9 @@ export function ConfigFlowboard() {
             <div className="mt-4 flex flex-wrap items-center gap-2">
                 <Button size="small" loading={checking} onClick={() => void checkConnection()}>{t("config.preferences.flowboardCheckConnection")}</Button>
                 <Button size="small" loading={savingProject} disabled={!config.flowboardProjectId.trim()} onClick={() => void saveProject()}>{t("config.preferences.flowboardSaveProject")}</Button>
-                {status && <>
-                    <Tag color={status.connected ? "success" : "error"}>{status.connected ? t("config.preferences.flowboardAgentReady") : t("config.preferences.flowboardAgentUnavailable")}</Tag>
-                    <Tag color={status.extensionConnected ? "success" : "warning"}>{status.extensionConnected ? t("config.preferences.flowboardExtensionConnected") : t("config.preferences.flowboardExtensionUnavailable")}</Tag>
-                    <Tag color={status.projectId ? "success" : "warning"}>{status.projectId ? t("config.preferences.flowboardProjectReady") : t("config.preferences.flowboardProjectMissing")}</Tag>
-                </>}
+                <Tag color={status?.connected ? "success" : status ? "error" : "default"}>{t("config.preferences.flowboardAgentStatus", { status: t(status?.connected ? "config.preferences.statusConnected" : status ? "config.preferences.statusDisconnected" : "config.preferences.statusUnchecked") })}</Tag>
+                <Tag color={status?.extensionConnected ? "success" : status ? "error" : "default"}>{t("config.preferences.flowboardExtensionStatus", { status: t(status?.extensionConnected ? "config.preferences.statusConnected" : status ? "config.preferences.statusDisconnected" : "config.preferences.statusUnchecked") })}</Tag>
+                <Tag color={status?.projectId ? "success" : status ? "warning" : "default"}>{t("config.preferences.flowboardProjectStatus", { status: t(status?.projectId ? "config.preferences.statusReady" : status ? "config.preferences.statusMissing" : "config.preferences.statusUnchecked") })}</Tag>
             </div>
         </section>
     );

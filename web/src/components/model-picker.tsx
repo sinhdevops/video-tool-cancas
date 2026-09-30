@@ -26,7 +26,9 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
     const { t } = useTranslation();
     const pickerId = useId();
     const [open, setOpen] = useState(false);
-    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value]);
+    const agentConnected = useAgentStore((state) => state.connected);
+    const flowboardStatus = useConfigStore((state) => state.flowboardStatus);
+    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [agentConnected, capability, config, flowboardStatus, value]);
     const current = normalizeModelOptionValue(value, config.channels);
     const pickerPlaceholder = placeholder || t("settingsPanels.model.select");
     const local = isLocalImageModel(config, current);
@@ -44,6 +46,8 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
 
     if (capability === "image") {
         const sourceOptions = options.filter((model) => source === "flow" ? model === FLOWBOARD_IMAGE_MODEL : source === "codex" ? model === CODEX_APP_IMAGE_MODEL : source === "provider" ? !isLocalImageModel(config, model) && !isIntegratedImageModel(model) : isLocalImageModel(config, model));
+        const hasProviderModels = options.some((model) => !isLocalImageModel(config, model) && !isIntegratedImageModel(model));
+        const hasFlow = options.includes(FLOWBOARD_IMAGE_MODEL);
         const multi = source === "local" && Boolean(onAdditionalModelsChange);
         const selected = [current, ...additionalModels].filter((model) => sourceOptions.includes(model));
         const missingSelection = Boolean(current && current !== "__local_unconfigured__" && !sourceOptions.includes(current));
@@ -52,7 +56,7 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
             else useConfigStore.getState().openConfigDialog(false, "channels");
         };
         return <div className={cn("flex min-w-0 flex-wrap items-center gap-2", fullWidth && "w-full")} onPointerDown={(event) => event.stopPropagation()}>
-            <Segmented size="small" aria-label={t("localModels.source")} value={source} options={[{ label: t("localModels.provider"), value: "provider" }, { label: t("localModels.local"), value: "local" }, { label: t("localModels.codexApp"), value: "codex" }, { label: t("localModels.flow"), value: "flow" }]} onChange={(next) => {
+            <Segmented size="small" aria-label={t("localModels.source")} value={source} options={[{ label: t("localModels.provider"), value: "provider", disabled: !hasProviderModels }, { label: t("localModels.local"), value: "local" }, { label: t("localModels.codexApp"), value: "codex", disabled: !agentConnected }, { label: t("localModels.flow"), value: "flow", disabled: !hasFlow }]} onChange={(next) => {
                 const nextSource = next as "local" | "provider" | "flow" | "codex";
                 onAdditionalModelsChange?.([]);
                 if (nextSource === "flow") return onChange(FLOWBOARD_IMAGE_MODEL);
@@ -69,10 +73,10 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
                 onAdditionalModelsChange?.(models.slice(1));
             }} />
             {source === "local" && !sourceOptions.length && <Button size="small" onClick={() => useConfigStore.getState().openConfigDialog(false, "local-models")}>{t("localModels.add")}</Button>}
-            {source === "flow" && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{t("config.preferences.flowboardModelHint")}</span><Button size="small" type="text" onClick={() => useConfigStore.getState().openConfigDialog(false, "preferences")}>{t("config.preferences.flowboardManage")}</Button></div>}
-            {source === "codex" && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{t("config.preferences.codexImageModelHint")}</span><Button size="small" type="text" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button></div>}
+            {source === "flow" && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{t(hasFlow ? "config.preferences.flowboardModelHint" : "config.preferences.flowboardCheckBeforeUse")}</span><Button size="small" type="text" onClick={() => useConfigStore.getState().openConfigDialog(false, "preferences")}>{t("config.preferences.flowboardManage")}</Button></div>}
+            {source === "codex" && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{t(agentConnected ? "config.preferences.codexImageModelHint" : "config.preferences.canvasAgentRequired")}</span><Button size="small" type="text" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button></div>}
             {source === "provider" && (!sourceOptions.length || missingSelection) && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>{!sourceOptions.length ? emptyModelLabel(config, capability) : t("localModels.unavailableSelection", { model: modelOptionLabel(config, current) })}</span>
+                <span>{!sourceOptions.length ? t("config.preferences.providerCheckBeforeUse") : t("localModels.unavailableSelection", { model: modelOptionLabel(config, current) })}</span>
                 <Button size="small" type="text" onClick={openSettings}>{t("story.manageModels")}</Button>
             </div>}
             {source === "local" && <span className="text-xs text-muted-foreground">{config.localImageSize || "768x768"} · {t("localModels.sequential")}</span>}
@@ -80,10 +84,11 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
         </div>;
     }
 
+    const availableCurrent = options.includes(current) ? current : "";
     return (
         <Select
             open={open}
-            value={current}
+            value={availableCurrent}
             onOpenChange={(nextOpen) => {
                 if (nextOpen && !options.length && config.channelMode === "local") onMissingConfig?.();
                 if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
@@ -100,10 +105,10 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
                 )}
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
-                title={current ? modelOptionLabel(config, current) : pickerPlaceholder}
+                title={availableCurrent ? modelOptionLabel(config, availableCurrent) : pickerPlaceholder}
             >
-                <ModelIcon model={current} />
-                <span className="canvas-model-picker-text min-w-0 flex-1 truncate text-left">{current ? modelOptionLabel(config, current) : pickerPlaceholder}</span>
+                <ModelIcon model={availableCurrent} />
+                <span className="canvas-model-picker-text min-w-0 flex-1 truncate text-left">{availableCurrent ? modelOptionLabel(config, availableCurrent) : pickerPlaceholder}</span>
             </SelectTrigger>
             <SelectContent
                 data-canvas-no-zoom

@@ -21,4 +21,9 @@ web/public/plugins
 plugins/canvas/*/dist
 plugins/canvas/*/node_modules
 web/public/plugins
-flowboard/
+flowboard/.env
+flowboard/storage/
+flowboard/agent/.venv/
+flowboard/agent/**/__pycache__/
+flowboard/agent/**/*.py[cod]
+flowboard/extension/_metadata/

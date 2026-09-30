@@ -18,6 +18,7 @@ export function ConfigLocalModels() {
     const [error, setError] = useState("");
     const controller = useRef<AbortController | null>(null);
     const updateConfig = useConfigStore((state) => state.updateConfig);
+    const setProviderConnectionStatus = useConfigStore((state) => state.setProviderConnectionStatus);
     useEffect(() => () => controller.current?.abort(), []);
 
     const invalidate = () => {
@@ -37,16 +38,22 @@ export function ConfigLocalModels() {
             const result = await fetchLocalModels(address, token, next.signal);
             if (next.signal.aborted) return;
             setStatus(result);
+            const savedChannel = useConfigStore.getState().config.channels.find((item) => item.localPipeline);
+            if (savedChannel) setProviderConnectionStatus(savedChannel.id, result.comfyReady ? "connected" : "failed", result.comfyReady ? undefined : t("localModels.comfyOffline"));
             setSelected((current) => current.filter((id) => result.data.some((model) => model.id === id && model.installed)));
         } catch (cause) {
-            if (!next.signal.aborted) setError(`${t("localModels.connectionFailed")} ${cause instanceof Error ? cause.message : ""}`);
+            if (!next.signal.aborted) {
+                const savedChannel = useConfigStore.getState().config.channels.find((item) => item.localPipeline);
+                if (savedChannel) setProviderConnectionStatus(savedChannel.id, "failed", cause instanceof Error ? cause.message : "");
+                setError(`${t("localModels.connectionFailed")} ${cause instanceof Error ? cause.message : ""}`);
+            }
         } finally {
             if (!next.signal.aborted) setLoading(false);
         }
     };
     const save = () => {
-        if (!status || !selected.length) return;
-        const nextChannel = createModelChannel({ id: channel?.id || "local-pipeline", name: t("localModels.title"), baseUrl: address.trim(), apiKey: token.trim(), apiFormat: "openai", localPipeline: true, models: selected.map((name) => ({ name, capability: "image" })) });
+        if (!status?.comfyReady || !selected.length) return;
+        const nextChannel = createModelChannel({ id: channel?.id || "local-pipeline", name: t("localModels.title"), baseUrl: address.trim(), apiKey: token.trim(), apiFormat: "openai", localPipeline: true, connectionStatus: "connected", models: selected.map((name) => ({ name, capability: "image" })) });
         // Read current state at save time so another settings panel cannot be overwritten.
         const current = useConfigStore.getState().config;
         const channels = [...current.channels.filter((item) => item.id !== nextChannel.id), nextChannel];
@@ -94,7 +101,7 @@ export function ConfigLocalModels() {
                     <Tag color={model.installed ? "green" : "default"}>{t(model.installed ? "localModels.installed" : "localModels.notInstalled")}</Tag>
                     {!model.installed && <Typography.Text code copyable>{`.\\model-ai\\download.ps1 -Model ${model.id}`}</Typography.Text>}
                 </div>)}</div>
-                <Button type="primary" disabled={!selected.length} onClick={save}>{t("localModels.add")}</Button>
+                <Button type="primary" disabled={!status.comfyReady || !selected.length} onClick={save}>{t("localModels.add")}</Button>
             </>}
             <Form layout="vertical" requiredMark={false}>
                 <Form.Item label={t("localModels.size")} extra={t("localModels.sizeHint")}><Input className="max-w-56" value={config.localImageSize || "768x768"} onChange={(event) => updateConfig("localImageSize", event.target.value)} placeholder="768x768" /></Form.Item>

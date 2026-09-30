@@ -5,11 +5,14 @@ import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
 import { assertAllowedOutboundUrl, assertLoopbackUrl, isAllowedOutboundUrl, isLoopbackUrl } from "@/lib/network-policy";
+import { useAgentStore } from "@/stores/use-agent-store";
 
 export type ApiCallFormat = "openai" | "gemini";
 export type ModelCapability = "image" | "video" | "text" | "audio";
 export type ReasoningEffort = "auto" | "low" | "medium" | "high" | "xhigh";
 export type PromptSynthesisProvider = "codex" | "api";
+export type ProviderConnectionStatus = "unchecked" | "connected" | "failed";
+export type FlowboardConnectionStatus = { connected: boolean; extensionConnected: boolean; projectId: string };
 
 export const FLOWBOARD_IMAGE_MODEL = "flowboard::nano-banana-pro";
 export const FLOWBOARD_VIDEO_MODEL = "flowboard::veo-3.1-i2v";
@@ -30,6 +33,8 @@ export type ModelChannel = {
     apiKey: string;
     apiFormat: ApiCallFormat;
     models: ChannelModel[];
+    connectionStatus?: ProviderConnectionStatus;
+    connectionError?: string;
 };
 
 export type AiConfig = {
@@ -158,7 +163,10 @@ type ConfigStore = {
     isConfigOpen: boolean;
     configTab: ConfigTabKey;
     shouldPromptContinue: boolean;
+    flowboardStatus: FlowboardConnectionStatus | null;
     updateConfig: <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
+    setProviderConnectionStatus: (channelId: string, connectionStatus: ProviderConnectionStatus, connectionError?: string) => void;
+    setFlowboardStatus: (status: FlowboardConnectionStatus | null) => void;
     importChannelCredentials: (input: { baseUrl?: string | null; apiKey?: string | null }) => ChannelCredentialsImportResult;
     updateWebdavConfig: <K extends keyof WebdavSyncConfig>(key: K, value: WebdavSyncConfig[K]) => void;
     isAiConfigReady: (config: AiConfig, model: string) => boolean;
@@ -225,9 +233,18 @@ export function resolveModelForCapability(config: AiConfig, currentModel: string
 }
 
 export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
-    if (!capability) return config.models;
-    const providerModels = config.channels.flatMap((channel) => channel.models.filter((model) => model.capability === capability).map((model) => encodeChannelModel(channel.id, model.name)));
-    const integrationModels = capability === "image" ? [FLOWBOARD_IMAGE_MODEL, CODEX_APP_IMAGE_MODEL] : capability === "video" ? [FLOWBOARD_VIDEO_MODEL] : [];
+    const providerModels = config.channels
+        .filter((channel) => channel.connectionStatus === "connected")
+        .flatMap((channel) => channel.models.filter((model) => !capability || model.capability === capability).map((model) => encodeChannelModel(channel.id, model.name)));
+    if (!capability) return providerModels;
+    const flowboard = useConfigStore.getState().flowboardStatus;
+    const flowboardReady = Boolean(flowboard?.connected && flowboard.extensionConnected && flowboard.projectId);
+    const codexReady = useAgentStore.getState().connected;
+    const integrationModels = [
+        ...(flowboardReady && capability === "image" ? [FLOWBOARD_IMAGE_MODEL] : []),
+        ...(flowboardReady && capability === "video" ? [FLOWBOARD_VIDEO_MODEL] : []),
+        ...(codexReady && capability === "image" ? [CODEX_APP_IMAGE_MODEL] : []),
+    ];
     return [...providerModels, ...integrationModels];
 }
 
@@ -239,11 +256,14 @@ export function resolveModelScript(config: AiConfig, value: string) {
 }
 
 function isAiConfigReady(config: AiConfig, model: string) {
-    if (model === CODEX_OAUTH_TEXT_MODEL || model === CODEX_APP_IMAGE_MODEL) return true;
-    if (model === FLOWBOARD_IMAGE_MODEL || model === FLOWBOARD_VIDEO_MODEL) return isLoopbackUrl(config.flowboardUrl);
+    if (model === CODEX_OAUTH_TEXT_MODEL || model === CODEX_APP_IMAGE_MODEL) return useAgentStore.getState().connected;
+    if (model === FLOWBOARD_IMAGE_MODEL || model === FLOWBOARD_VIDEO_MODEL) {
+        const status = useConfigStore.getState().flowboardStatus;
+        return isLoopbackUrl(config.flowboardUrl) && Boolean(status?.connected && status.extensionConnected && status.projectId);
+    }
     if (model === "__local_unconfigured__" || (decodeChannelModel(model) && !findChannelModel(config, model))) return false;
     const channel = resolveModelChannel(config, model);
-    return Boolean(model.trim() && channel.baseUrl.trim() && channel.apiKey.trim());
+    return Boolean(model.trim() && channel.connectionStatus === "connected" && channel.baseUrl.trim() && channel.apiKey.trim());
 }
 
 export const useConfigStore = create<ConfigStore>()(
@@ -254,13 +274,23 @@ export const useConfigStore = create<ConfigStore>()(
             isConfigOpen: false,
             configTab: "channels",
             shouldPromptContinue: false,
+            flowboardStatus: null,
             updateConfig: (key, value) =>
                 set((state) => ({
+                    ...(key === "flowboardUrl" || key === "flowboardProjectId" ? { flowboardStatus: null } : {}),
                     config: {
                         ...state.config,
                         [key]: value,
                     },
                 })),
+            setProviderConnectionStatus: (channelId, connectionStatus, connectionError) =>
+                set((state) => ({
+                    config: {
+                        ...state.config,
+                        channels: state.config.channels.map((channel) => channel.id === channelId ? { ...channel, connectionStatus, connectionError: connectionError || undefined } : channel),
+                    },
+                })),
+            setFlowboardStatus: (flowboardStatus) => set({ flowboardStatus }),
             importChannelCredentials: (input) => {
                 const currentConfig = get().config;
                 const result = upsertChannelCredentials(currentConfig, input);
@@ -281,7 +311,16 @@ export const useConfigStore = create<ConfigStore>()(
         }),
         {
             name: CONFIG_STORE_KEY,
-            partialize: (state) => ({ config: state.config, webdav: state.webdav }),
+            partialize: (state) => ({
+                config: {
+                    ...state.config,
+                    channels: state.config.channels.map(({ connectionStatus, connectionError: _error, ...channel }) => ({
+                        ...channel,
+                        connectionStatus: connectionStatus === "connected" ? "connected" : "unchecked",
+                    })),
+                },
+                webdav: state.webdav,
+            }),
             merge: (persisted, current) => {
                 const persistedState = (persisted || {}) as Partial<ConfigStore>;
                 const persistedConfig = (persistedState.config || {}) as Partial<AiConfig>;
@@ -361,6 +400,8 @@ export function createModelChannel(channel?: Partial<ModelChannel>): ModelChanne
         apiKey: channel?.apiKey || "",
         apiFormat,
         models: normalizeChannelModels(channel?.models),
+        connectionStatus: channel?.connectionStatus || "unchecked",
+        connectionError: channel?.connectionError,
     };
 }
 
@@ -381,7 +422,7 @@ export function upsertChannelCredentials(
         if (existing.baseUrl === baseUrl && (!apiKey || existing.apiKey === apiKey)) {
             return { status: "updated", channelName: existing.name, config };
         }
-        const updated = { ...existing, baseUrl, ...(apiKey ? { apiKey } : {}) };
+        const updated = { ...existing, baseUrl, ...(apiKey ? { apiKey } : {}), connectionStatus: "unchecked" as const, connectionError: undefined };
         const channels = config.channels.map((channel, index) => (index === matchingIndex ? updated : channel));
         return { status: "updated", channelName: existing.name, config: { ...config, channels } };
     }
@@ -454,7 +495,7 @@ export function modelOptionLabel(config: AiConfig, value: string) {
     const decoded = decodeChannelModel(value);
     if (!decoded) return value;
     const channel = config.channels.find((item) => item.id === decoded.channelId);
-    return channel ? `${decoded.model}（${channel.name}）` : decoded.model;
+    return channel ? `${decoded.model} · ${channel.name}` : decoded.model;
 }
 
 export function modelOptionsFromChannels(channels: ModelChannel[]) {

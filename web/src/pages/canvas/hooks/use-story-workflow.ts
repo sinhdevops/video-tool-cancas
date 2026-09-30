@@ -165,8 +165,10 @@ export function useStoryWorkflow({ projectId, nodesRef, connectionsRef, setNodes
     function retry(taskId: string, prompt: string, description?: string, characterIds?: string[]) {
         if (!workflow?.plan || session.controller) return;
         const next = structuredClone(workflow);
-        const task = next.tasks.find((item) => item.id === taskId)!;
-        const entity = task.kind === "character" ? next.plan!.characters.find((item) => item.id === task.entityId)! : next.plan!.scenes.find((item) => item.id === task.entityId)!;
+        const task = next.tasks.find((item) => item.id === taskId);
+        if (!task) return;
+        const entity = task.kind === "character" ? next.plan.characters.find((item) => item.id === task.entityId) : next.plan.scenes.find((item) => item.id === task.entityId);
+        if (!entity) return;
         entity.prompt = prompt.trim() || entity.prompt;
         if ("description" in entity && description?.trim()) entity.description = description.trim();
         if ("characterIds" in entity && characterIds) entity.characterIds = characterIds;

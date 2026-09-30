@@ -1,4 +1,4 @@
-import { App, Button, Form, Input, Modal, Progress, Select, Tabs } from "antd";
+import { App, Button, Form, Input, Modal, Progress, Select, Tabs, Tag } from "antd";
 import type { TFunction } from "i18next";
 import { Cloud, Download, Pencil, Plus, RefreshCw, Trash2, Upload, Wifi } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { testWebdavConnection, WEBDAV_MANIFEST_FILE_NAME } from "@/services/webd
 import { audioFormatOptions, audioVoiceOptions, normalizeAudioSpeedValue } from "@/lib/audio-generation";
 import { createModelChannel, modelOptionsFromChannels, normalizeModelOptionValue, selectableModelsByCapability, useConfigStore, type AiConfig, type ApiCallFormat, type ConfigTabKey, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
 import { useAgentStore } from "@/stores/use-agent-store";
+import { fetchChannelModels } from "@/services/api/image";
 
 type ModelGroup = {
     capability: ModelCapability;
@@ -59,6 +60,7 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
     const [editingChannelId, setEditingChannelId] = useState("");
     const [testingWebdav, setTestingWebdav] = useState(false);
     const [syncingWebdav, setSyncingWebdav] = useState(false);
+    const [testingChannelId, setTestingChannelId] = useState("");
     const [webdavSyncStatus, setWebdavSyncStatus] = useState("");
     const [webdavDomainProgress, setWebdavDomainProgress] = useState(createWebdavDomainProgress);
     const config = useConfigStore((state) => state.config);
@@ -68,6 +70,8 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
     const shouldPromptContinue = useConfigStore((state) => state.shouldPromptContinue);
     const setConfigDialogOpen = useConfigStore((state) => state.setConfigDialogOpen);
     const clearPromptContinue = useConfigStore((state) => state.clearPromptContinue);
+    const setProviderConnectionStatus = useConfigStore((state) => state.setProviderConnectionStatus);
+    const codexAgentConnected = useAgentStore((state) => state.connected);
     const webdavReady = Boolean(webdav.url.trim());
     const editingChannel = config.channels.find((channel) => channel.id === editingChannelId) || null;
     const locale = i18n.resolvedLanguage as AppLocale;
@@ -113,7 +117,34 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
     };
 
     const saveChannel = (channel: ModelChannel) => {
-        updateChannels(config.channels.map((item) => (item.id === channel.id ? channel : item)));
+        const previous = config.channels.find((item) => item.id === channel.id);
+        const credentialsUnchanged = previous && previous.baseUrl === channel.baseUrl && previous.apiKey === channel.apiKey && previous.apiFormat === channel.apiFormat;
+        updateChannels(config.channels.map((item) => item.id === channel.id ? {
+            ...channel,
+            connectionStatus: credentialsUnchanged && previous ? previous.connectionStatus : "unchecked",
+            connectionError: credentialsUnchanged && previous ? previous.connectionError : undefined,
+        } : item));
+    };
+
+    const testProviderConnection = async (channel: ModelChannel) => {
+        if (!channel.baseUrl.trim() || !channel.apiKey.trim()) {
+            const error = t("config.channels.connectionMissingCredentials");
+            setProviderConnectionStatus(channel.id, "failed", error);
+            message.error(error);
+            return;
+        }
+        setTestingChannelId(channel.id);
+        try {
+            await fetchChannelModels(channel);
+            setProviderConnectionStatus(channel.id, "connected");
+            message.success(t("config.channels.connectionSucceeded", { name: channel.name }));
+        } catch (cause) {
+            const detail = (cause instanceof Error ? cause.message : t("config.channels.connectionFailed")).replaceAll(channel.apiKey, "••••");
+            setProviderConnectionStatus(channel.id, "failed", detail);
+            message.error(t("config.channels.connectionFailedFor", { name: channel.name, detail }));
+        } finally {
+            setTestingChannelId("");
+        }
     };
 
     const testWebdav = async () => {
@@ -197,14 +228,23 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                                 </div>
                                 <div className="space-y-2">
                                     {config.channels.map((channel) => (
-                                        <div key={channel.id} className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 px-4 py-3 dark:border-stone-800">
+                                        <div key={channel.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 px-4 py-3 dark:border-stone-800">
                                             <div className="min-w-0">
-                                                <div className="truncate text-sm font-semibold">{channel.name || t("config.channels.unnamed")}</div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <div className="truncate text-sm font-semibold">{channel.name || t("config.channels.unnamed")}</div>
+                                                    <Tag color={channel.connectionStatus === "connected" ? "success" : channel.connectionStatus === "failed" ? "error" : "default"}>
+                                                        {t(`config.channels.connectionStatus.${channel.connectionStatus || "unchecked"}`)}
+                                                    </Tag>
+                                                </div>
                                                 <div className="mt-1 truncate text-xs text-stone-500">
                                                     {apiFormatLabel(channel.apiFormat)} · {t("config.channels.modelCount", { count: channel.models.length })} · {channel.baseUrl || t("config.channels.missingUrl")}
                                                 </div>
+                                                {channel.connectionError && <div className="mt-1 max-w-[70ch] text-xs text-destructive">{channel.connectionError}</div>}
                                             </div>
                                             <div className="flex shrink-0 gap-2">
+                                                <Button size="small" icon={<Wifi className="size-3.5" />} loading={testingChannelId === channel.id} onClick={() => void testProviderConnection(channel)}>
+                                                    {t(channel.connectionStatus === "connected" ? "config.channels.recheckConnection" : "config.channels.testConnection")}
+                                                </Button>
                                                 <Button size="small" icon={<Pencil className="size-3.5" />} onClick={() => setEditingChannelId(channel.id)}>
                                                     {t("common.edit")}
                                                 </Button>
@@ -253,7 +293,10 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                                         ) : (
                                             <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-muted/30 p-3">
                                                 <p className="m-0 max-w-xl text-xs leading-relaxed text-muted-foreground">{t("config.preferences.promptProviderCodexHint")}</p>
-                                                <Button size="small" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button>
+                                                <div className="flex items-center gap-2">
+                                                    <Tag color={codexAgentConnected ? "success" : "warning"}>{t(codexAgentConnected ? "config.preferences.canvasAgentConnected" : "config.preferences.canvasAgentDisconnected")}</Tag>
+                                                    <Button size="small" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button>
+                                                </div>
                                             </div>
                                         )}
                                     </div>
@@ -263,7 +306,10 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                                         <div className="mb-1 text-sm font-semibold">{t("config.preferences.codexImageTitle")}</div>
                                         <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t("config.preferences.codexImageDescription")}</p>
                                     </div>
-                                    <Button size="small" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button>
+                                    <div className="flex items-center gap-2">
+                                        <Tag color={codexAgentConnected ? "success" : "warning"}>{t(codexAgentConnected ? "config.preferences.canvasAgentConnected" : "config.preferences.canvasAgentDisconnected")}</Tag>
+                                        <Button size="small" onClick={() => useAgentStore.getState().openPanel()}>{t("config.preferences.openCanvasAgent")}</Button>
+                                    </div>
                                 </div>
                                 <ConfigFlowboard />
                                 <div className="mb-2 text-sm font-semibold">{t("config.preferences.generation")}</div>

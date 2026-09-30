@@ -21,7 +21,11 @@ type AppConfigFile = {
 export function exportAppConfig() {
     const { config, webdav } = useConfigStore.getState();
     const { sources, schedule } = usePromptSourceStore.getState();
-    const data: AppConfigFile = { app: "infinite-canvas", version: 1, exportedAt: new Date().toISOString(), config, webdav, promptSources: { sources, schedule } };
+    const exportConfig = {
+        ...config,
+        channels: config.channels.map(({ connectionStatus: _status, connectionError: _error, ...channel }) => channel),
+    };
+    const data: AppConfigFile = { app: "infinite-canvas", version: 1, exportedAt: new Date().toISOString(), config: exportConfig, webdav, promptSources: { sources, schedule } };
     saveAs(new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" }), "infinite-canvas-config.json");
 }
 
@@ -33,7 +37,7 @@ export async function importAppConfig(file: File) {
         throw new Error(i18n.t("config.invalidFile"));
     }
     if (data.app !== "infinite-canvas" || data.version !== 1 || !data.config || !data.webdav || !data.promptSources) throw new Error(i18n.t("config.invalidFile"));
-    const channels = (data.config.channels || []).map((channel) => createModelChannel(channel)).filter((channel) => isAllowedOutboundUrl(channel.baseUrl));
+    const channels = (data.config.channels || []).map((channel) => createModelChannel({ ...channel, connectionStatus: "unchecked", connectionError: undefined })).filter((channel) => isAllowedOutboundUrl(channel.baseUrl));
     const safeChannels = channels.length ? channels : defaultConfig.channels;
     const config = { ...defaultConfig, ...data.config, apiFormat: "openai" as const, channels: safeChannels, models: modelOptionsFromChannels(safeChannels) };
     config.imageModel = normalizeModelOptionValue(config.imageModel, safeChannels) || defaultConfig.imageModel;

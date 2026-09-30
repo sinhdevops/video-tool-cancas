@@ -2791,7 +2791,17 @@ function InfiniteCanvasPage() {
 
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData, imageId?: string) => {
-            if (openStoryNode(node.id)) return;
+            if (openStoryNode(node.id)) {
+                const story = useCanvasStore.getState().openProject(projectId)?.storyWorkflow;
+                const task = story?.tasks.find((item) => item.id === node.id);
+                if (story?.plan && (task?.status === "failed" || task?.status === "interrupted")) {
+                    const entity = task.kind === "character"
+                        ? story.plan.characters.find((item) => item.id === task.entityId)
+                        : story.plan.scenes.find((item) => item.id === task.entityId);
+                    if (entity) void storyController.retry(task.id, entity.prompt, "description" in entity ? entity.description : undefined, "characterIds" in entity ? entity.characterIds : undefined);
+                }
+                return;
+            }
             if (hasResumableVideoTask(node)) {
                 await pollVideoNodeTask(node);
                 return;
@@ -2943,7 +2953,7 @@ function InfiniteCanvasPage() {
                 setRunningNodeId(null);
             }
         },
-        [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, openStoryNode, pollVideoNodeTask, startGenerationRequest, t],
+        [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, openStoryNode, pollVideoNodeTask, projectId, startGenerationRequest, storyController.retry, t],
     );
 
     const deleteBatchImage = useCallback((nodeId: string, imageId: string) => {

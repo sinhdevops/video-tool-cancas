@@ -2,6 +2,9 @@
 
 ## Unreleased
 
++ [Fixed] Story-task Retry now reissues failed and interrupted image requests from both the workflow dialog and linked canvas image nodes; Flow injection failures explain how to reconnect and retry.
++ [Changed] Provider model selectors now list only successfully verified connections, retain successful verification across reloads, and show consistent provider names and connection badges in English and Vietnamese Settings.
++ [Changed] Replaced the broad Flowboard ignore rule with ignores for local secrets, generated data, virtual environments, caches, and extension metadata; documented the complete Windows, WSL, Codex, and Google Flow setup in the root README.
 + [Fixed] Report unreachable provider endpoints with safe browser diagnostics, and clarify that story analysis and image generation use separately selected models.
 + [Added] Added Codex built-in GPT Image generation and editing through the signed-in local Canvas Agent, with explicit provider routing, usage, and story-model snapshot guidance.
 + [Added] Added Codex CLI OAuth for Canvas prompt improvement and story analysis, with image-reference vision inputs and an optional configured text-API provider.

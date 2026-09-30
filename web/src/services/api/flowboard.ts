@@ -85,7 +85,7 @@ export async function pollFlowboardVideoTask(taskId: string, signal?: AbortSigna
         throw error;
     }
     if (state.status === "queued" || state.status === "running") return { status: "pending" };
-    if (state.status !== "done") return { status: "failed", error: state.error || flowText("taskFailed", { status: state.status }) };
+    if (state.status !== "done") return { status: "failed", error: formatFlowboardError(state.error || flowText("taskFailed", { status: state.status })) };
     const mediaId = flowboardMediaIds(state)[0];
     if (!mediaId) return { status: "failed", error: state.result?.partial_error || flowText("noVideo") };
     const blob = await flowboardBlob(task.endpoint, `/media/${encodeURIComponent(mediaId)}`, signal);
@@ -187,7 +187,7 @@ async function waitForFlowboardRequest(endpoint: string, requestId: number, sign
             throw error;
         }
         if (request.status === "done") return request;
-        if (request.status === "failed" || request.status === "timeout" || request.status === "canceled") throw new Error(request.error || request.result?.partial_error || `Google Flow request ${request.status}.`);
+        if (request.status === "failed" || request.status === "timeout" || request.status === "canceled") throw new Error(formatFlowboardError(request.error || request.result?.partial_error || `Google Flow request ${request.status}.`));
         try {
             await delay(1200, signal);
         } catch (error) {
@@ -195,6 +195,10 @@ async function waitForFlowboardRequest(endpoint: string, requestId: number, sign
             throw error;
         }
     }
+}
+
+function formatFlowboardError(error: string) {
+    return error.includes("NO_INJECTION_RESULT") ? flowText("noInjectionResult") : error;
 }
 
 async function cancelFlowboardRequest(endpoint: string, requestId: number) {
