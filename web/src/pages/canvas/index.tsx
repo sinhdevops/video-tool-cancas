@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { App, Button } from "antd";
 import { Download, FileUp, Plus } from "lucide-react";
@@ -9,17 +9,20 @@ import { setMediaBlob } from "@/services/file-storage";
 import { setImageBlob } from "@/services/image-storage";
 import { CanvasDeleteProjectsDialog } from "@/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "@/components/canvas/canvas-project-card";
+import { CanvasCreateProjectDialog } from "@/components/canvas/canvas-create-project-dialog";
 import type { CanvasExportFile } from "@/types/canvas-export";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
 import { hasAgentUrlBootstrap } from "@/lib/agent/agent-url-bootstrap";
+import type { ProjectCharacterReference } from "@/types/story-workflow";
 
 export default function CanvasPage() {
     const { message } = App.useApp();
     const { t } = useTranslation();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
+    const [createDialogOpen, setCreateDialogOpen] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
     const autoOpenRef = useRef(false);
     const hydrated = useCanvasStore((state) => state.hydrated);
@@ -36,7 +39,12 @@ export default function CanvasPage() {
         const agentHash = hasAgentUrlBootstrap(window.location.hash) ? window.location.hash : "";
         navigate(`/canvas/${id}${agentQuery}${agentHash}`, { replace: Boolean(agentHash) });
     };
-    const createAndEnter = () => enterProject(createProject(t("canvas.defaultTitle", { count: projects.length + 1 })));
+    const createAndEnter = () => setCreateDialogOpen(true);
+    const createProjectAndEnter = (title: string, references: ProjectCharacterReference[]) => {
+        const id = createProject(title, references);
+        setCreateDialogOpen(false);
+        enterProject(id);
+    };
     const importCanvas = async (file?: File) => {
         if (!file) return;
         try {
@@ -125,6 +133,7 @@ export default function CanvasPage() {
 
             <input ref={inputRef} type="file" accept="application/zip,.zip" className="hidden" onChange={(event) => void importCanvas(event.target.files?.[0])} />
             <CanvasDeleteProjectsDialog />
+            <CanvasCreateProjectDialog open={createDialogOpen} defaultTitle={t("canvas.defaultTitle", { count: projects.length + 1 })} onCancel={() => setCreateDialogOpen(false)} onCreate={createProjectAndEnter} />
         </main>
     );
 }

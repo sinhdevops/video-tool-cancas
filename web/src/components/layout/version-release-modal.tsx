@@ -53,7 +53,7 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                             <button
                                 type="button"
                                 className="cursor-pointer bg-transparent p-0 text-[11px] font-normal text-stone-400 underline-offset-2 transition hover:text-stone-700 hover:underline dark:text-stone-500 dark:hover:text-stone-300"
-                                onClick={() => void checkLatestRelease(true)}
+                                onClick={() => void checkLatestRelease()}
                             >
                                 {t(checking ? "version.checking" : "version.checkUpdates")}
                             </button>

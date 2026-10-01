@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [Added] Added project-level character reference images and a storyboard approval step for ordered scenes, cast, dialogue, and estimated durations before image generation.
 + [Fixed] Story-task Retry now reissues failed and interrupted image requests from both the workflow dialog and linked canvas image nodes; Flow injection failures explain how to reconnect and retry.
 + [Changed] Provider model selectors now list only successfully verified connections, retain successful verification across reloads, and show consistent provider names and connection badges in English and Vietnamese Settings.
 + [Changed] Replaced the broad Flowboard ignore rule with ignores for local secrets, generated data, virtual environments, caches, and extension metadata; documented a native Windows Python venv setup for Flowboard, Codex, and Google Flow.

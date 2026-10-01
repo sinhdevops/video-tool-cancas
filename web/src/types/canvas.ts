@@ -47,6 +47,8 @@ export type CanvasNodeText = {
 
 export type CanvasNodeMetadata = {
     storyWorkflowId?: string;
+    storySceneNumber?: number;
+    storyDialogue?: Array<{ speakerId: string; text: string }>;
     additionalImageModels?: string[];
     localImageSize?: string;
     content?: string;

@@ -885,7 +885,7 @@ function buildLog({
 }: {
     prompt: string;
     model: string;
-    config: GenerationLogConfig;
+    config: AiConfig;
     references: ReferenceImage[];
     durationMs: number;
     successCount: number;
